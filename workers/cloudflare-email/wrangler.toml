@@ -1,0 +1,14 @@
+name = "anflow-email-worker"
+main = "src/index.ts"
+compatibility_date = "2026-01-15"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+INGEST_EMAIL_DOMAIN = "ingest.anflow.app"
+BACKEND_WEBHOOK_URL = "https://api.anflow.app/api/v1/ingest/email-webhook"
+WEBHOOK_MAX_RETRIES = "3"
+WEBHOOK_TIMEOUT_MS = "10000"
+MAX_RAW_EMAIL_BYTES = "5242880"
+
+# Set secret in Cloudflare via:
+#   wrangler secret put WEBHOOK_HMAC_SECRET

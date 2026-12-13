@@ -29,6 +29,8 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      CORS_ALLOW_ORIGIN_REGEX: ${CORS_ALLOW_ORIGIN_REGEX:-}
       DATABASE_ADMIN_URL: postgresql+asyncpg://${POSTGRES_USER:-anflow}:${POSTGRES_PASSWORD:-anflow_dev_password}@postgres:5432/${POSTGRES_DB:-anflow}
       DATABASE_APP_URL: postgresql+asyncpg://anflow_app:anflow_app_dev@postgres:5432/${POSTGRES_DB:-anflow}
       DATABASE_READONLY_URL: postgresql+asyncpg://readonly_agent:readonly_agent_dev@postgres:5432/${POSTGRES_DB:-anflow}
@@ -50,8 +52,29 @@ services:
       TEMPLATE_SHADOW_REQUIRED_PASSES: ${TEMPLATE_SHADOW_REQUIRED_PASSES:-2}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 15
     command: >
       sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    container_name: anflow-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
 
 volumes:
   anflow_pgdata:

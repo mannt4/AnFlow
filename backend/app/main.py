@@ -15,6 +15,7 @@ from app.api.auth import router as auth_router
 from app.api.hitl import router as hitl_router
 from app.api.ingest import router as ingest_router
 from app.api.ledger import router as ledger_router
+from app.api.sandbox import router as sandbox_router
 from app.core.config import get_settings
 from app.core.database import close_db_manager, get_db_manager
 from app.workers.scheduler import BackgroundWorkerRunner
@@ -42,7 +43,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(
         title="AnFlow API",
-        version="0.2.0",
+        version="0.3.0",
         description=(
             "Privacy-First, Zero-Touch Multi-Currency AI Personal Finance Agent "
             "(Pillars 1–4: Privacy Gate, Self-Healing Extraction, Entity Resolution, "
@@ -52,9 +53,11 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    settings = get_settings()
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+        allow_origins=settings.cors_origins_list,
+        allow_origin_regex=settings.cors_allow_origin_regex or None,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -72,6 +75,7 @@ def create_app() -> FastAPI:
     app.include_router(ledger_router)
     app.include_router(hitl_router)
     app.include_router(agent_router)
+    app.include_router(sandbox_router)
     return app
 
 

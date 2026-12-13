@@ -4,14 +4,19 @@ __pycache__/
 *$py.class
 *.so
 .Python
-build/
+# Python build/packaging (scoped so frontend/src/lib/ is NEVER ignored)
+/build/
+/dist/
+/lib/
+/lib64/
+backend/build/
+backend/dist/
+backend/lib/
+backend/lib64/
 develop-eggs/
-dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
 parts/
 sdist/
 var/
@@ -38,6 +43,7 @@ coverage.xml
 .env
 .env.local
 .env.*.local
+.dev.vars
 *.pem
 *.key
 
@@ -50,6 +56,7 @@ node_modules/
 .next/
 out/
 .wrangler/
+*.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*

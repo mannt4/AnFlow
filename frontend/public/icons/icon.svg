@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#080808"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" stroke="#242422" stroke-width="4"/>
+  <!-- Minimalist Nothing dot-matrix geometric AnFlow mark -->
+  <circle cx="256" cy="144" r="18" fill="#F5F5F2"/>
+  <circle cx="212" cy="204" r="16" fill="#F5F5F2"/>
+  <circle cx="300" cy="204" r="16" fill="#F5F5F2"/>
+  <circle cx="176" cy="268" r="16" fill="#F5F5F2"/>
+  <circle cx="256" cy="268" r="16" fill="#059669"/>
+  <circle cx="336" cy="268" r="16" fill="#F5F5F2"/>
+  <circle cx="144" cy="336" r="16" fill="#F5F5F2"/>
+  <circle cx="216" cy="336" r="14" fill="#A3A39E"/>
+  <circle cx="296" cy="336" r="14" fill="#A3A39E"/>
+  <circle cx="368" cy="336" r="16" fill="#F5F5F2"/>
+  <!-- Signal red tiny telemetry dot -->
+  <circle cx="396" cy="116" r="12" fill="#D71921"/>
+</svg>

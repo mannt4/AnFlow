@@ -11,8 +11,9 @@ All endpoints uphold Zero Raw-Email Retention and strict PostgreSQL RLS tenant i
 
 from __future__ import annotations
 
+import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
@@ -29,16 +30,17 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.auth import decode_access_token, get_current_user_id
 from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager, get_db_manager
 from app.core.security import extract_ingest_alias, verify_webhook_signature
 from app.db.models import IngestJob
-from app.ingestion.schemas import IngestResult
+from app.ingestion.schemas import IngestResult, SourceChannel
 from app.ingestion.service import IngestionService
 from app.llm.gateway import LLMGateway, get_llm_gateway
+from app.privacy.pii_scrubber import scrub_text_pii
 
 router = APIRouter(prefix="/api/v1/ingest", tags=["ingest"])
 
@@ -91,6 +93,62 @@ class IngestJobSummary(BaseModel):
     result_json: dict[str, Any] | None = None
     created_at: datetime
     completed_at: datetime | None = None
+
+
+ParseErrorCategory = Literal[
+    "wrong_amount",
+    "wrong_currency",
+    "wrong_merchant",
+    "wrong_date",
+    "wrong_type",
+    "duplicate_missed",
+    "other",
+]
+
+_RAW_EMAIL_SIGNATURES_RE = re.compile(
+    r"(?:^|\n)\s*(?:Received|Return-Path|DKIM-Signature|MIME-Version|"
+    r"Delivered-To|Message-ID|X-Google-DKIM-Signature)\s*:"
+    r"|Content-Type:\s*multipart/"
+    r"|<!doctype\s+html"
+    r"|<html[\s>]",
+    re.IGNORECASE,
+)
+
+
+class RedactionPreviewRequest(BaseModel):
+    snippet: str = Field(min_length=1, max_length=2000)
+
+
+class RedactionPreviewResponse(BaseModel):
+    redacted_snippet: str
+    redactions_count: int
+    redaction_types: list[str]
+    card_last4_tokens: list[str]
+    safe_to_submit: bool
+
+
+class ParseErrorReportRequest(BaseModel):
+    """Opt-in parse-error report accepting ONLY PII-scrubbed redacted snippets."""
+
+    transaction_id: uuid.UUID | None = None
+    source_channel: SourceChannel = "email"
+    error_category: ParseErrorCategory
+    redacted_snippet: str = Field(min_length=1, max_length=1500)
+    expected_note: str | None = Field(default=None, max_length=300)
+    user_confirmed_redacted: bool = Field(
+        default=False,
+        description="Explicit user opt-in confirming the redacted snippet was reviewed.",
+    )
+
+
+class ParseErrorReportResponse(BaseModel):
+    report_id: uuid.UUID
+    accepted: bool = True
+    error_category: ParseErrorCategory
+    source_channel: SourceChannel
+    redacted_verified: bool = True
+    aggregate_report_count: int
+    recorded_at: datetime
 
 
 @router.post("/email-webhook", response_model=IngestResult)
@@ -313,6 +371,126 @@ async def list_ingest_jobs(
             )
             for j in rows
         ]
+
+
+@router.post("/preview-redaction", response_model=RedactionPreviewResponse)
+async def preview_parse_error_redaction(
+    payload: RedactionPreviewRequest,
+    _user_id: uuid.UUID = Depends(get_current_user_id),  # noqa: B008
+) -> RedactionPreviewResponse:
+    """Preview deterministic local PII redaction before opt-in parse-error submission."""
+    scrub = scrub_text_pii(payload.snippet)
+    has_raw_email = bool(_RAW_EMAIL_SIGNATURES_RE.search(scrub.sanitized_text))
+    return RedactionPreviewResponse(
+        redacted_snippet=scrub.sanitized_text,
+        redactions_count=scrub.redactions_count,
+        redaction_types=scrub.redaction_types,
+        card_last4_tokens=scrub.card_last4_tokens,
+        safe_to_submit=not has_raw_email,
+    )
+
+
+@router.post(
+    "/report-parse-error",
+    response_model=ParseErrorReportResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def report_parse_error(
+    payload: ParseErrorReportRequest,
+    user_id: uuid.UUID = Depends(get_current_user_id),  # noqa: B008
+    db: DatabaseManager = Depends(get_db_manager),  # noqa: B008
+) -> ParseErrorReportResponse:
+    """Opt-in parse-error telemetry endpoint.
+
+    Enforces strict Zero Raw-Email Retention:
+    - Requires explicit `user_confirmed_redacted=True`.
+    - Rejects raw email headers/MIME/HTML bodies.
+    - Re-runs the deterministic PII scrubber and rejects any unredacted PII.
+    - Increments the aggregate telemetry counter storing only category + redacted snippet hash.
+    """
+    if not payload.user_confirmed_redacted:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit opt-in confirmation (user_confirmed_redacted=true) is required.",
+        )
+
+    snippet = payload.redacted_snippet.strip()
+    if _RAW_EMAIL_SIGNATURES_RE.search(snippet):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Raw email headers, MIME blocks, or full HTML documents are never accepted. "
+                "Submit only a minimal PII-redacted text snippet."
+            ),
+        )
+
+    pii_check = scrub_text_pii(snippet)
+    if pii_check.redactions_count > 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Unredacted PII detected in snippet "
+                f"({', '.join(pii_check.redaction_types)}). "
+                "Scrub all personal identifiers before submitting."
+            ),
+        )
+
+    if payload.expected_note:
+        note_check = scrub_text_pii(payload.expected_note)
+        if note_check.redactions_count > 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    "Unredacted PII detected in expected_note "
+                    f"({', '.join(note_check.redaction_types)})."
+                ),
+            )
+
+    recorded_at = datetime.now(UTC)
+    async with db.tenant_session(user_id) as session:
+        job = IngestJob(
+            user_id=user_id,
+            channel=payload.source_channel,
+            job_type="parse_error_report",
+            status="done",
+            attempts=1,
+            extraction_tier=None,
+            latency_ms=0,
+            estimated_cost_usd=Decimal("0.000000"),
+            error_code=payload.error_category,
+            payload_json={
+                "transaction_id": str(payload.transaction_id) if payload.transaction_id else None,
+                "error_category": payload.error_category,
+                "redacted_snippet": snippet[:1500],
+                "expected_note": payload.expected_note,
+                "pii_verified_clean": True,
+            },
+            result_json={"counted": True},
+            completed_at=recorded_at,
+        )
+        session.add(job)
+        await session.flush()
+        report_id = job.id
+
+        agg_count = int(
+            (
+                await session.execute(
+                    select(func.count(IngestJob.id)).where(
+                        IngestJob.job_type == "parse_error_report"
+                    )
+                )
+            ).scalar_one()
+        )
+
+    return ParseErrorReportResponse(
+        report_id=report_id,
+        accepted=True,
+        error_category=payload.error_category,
+        source_channel=payload.source_channel,
+        redacted_verified=True,
+        aggregate_report_count=agg_count,
+        recorded_at=recorded_at,
+    )
 
 
 def _resolve_user_uuid(

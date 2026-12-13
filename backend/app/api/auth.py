@@ -6,11 +6,13 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from app.api.ledger import AccountResponse, ObligationResponse
 from app.core.auth import (
     create_access_token,
     get_current_user_id,
@@ -19,7 +21,12 @@ from app.core.auth import (
 from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager, get_db_manager
 from app.db.models import Account, Category, RecurringObligation, Transaction, User
-from app.ledger.fx_service import FxService
+from app.ledger.fx_service import FxService, quantize_money
+from app.ledger.safe_to_spend import (
+    SafeToSpendCalculator,
+    SafeToSpendResult,
+    compute_cycle_bounds,
+)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -34,6 +41,7 @@ class UserProfileResponse(BaseModel):
     ingest_email: str
     gmail_forward_status: str
     gmail_verify_url: str | None = None
+    gmail_verify_code: str | None = None
     settings_json: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -63,6 +71,34 @@ class UpdateProfileRequest(BaseModel):
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
     monthly_savings_target: Decimal | None = Field(default=None, ge=Decimal("0"))
     cycle_start_day: int | None = Field(default=None, ge=1, le=28)
+    onboarding_completed: bool | None = None
+
+
+class OnboardingAccountInput(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    institution: str | None = Field(default=None, max_length=120)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    account_type: Literal["bank", "credit_card", "e_wallet", "cash"] = "bank"
+    opening_balance: Decimal = Field(default=Decimal("0"), ge=Decimal("0"))
+
+
+class OnboardingRequest(BaseModel):
+    base_currency: Literal["JPY", "VND"] = "JPY"
+    timezone: str | None = Field(default=None, min_length=1, max_length=64)
+    accounts: list[OnboardingAccountInput] = Field(default_factory=list, max_length=5)
+    monthly_fixed_bills: Decimal | None = Field(default=None, ge=Decimal("0"))
+    monthly_savings_target: Decimal | None = Field(default=None, ge=Decimal("0"))
+    onboarding_completed: bool = True
+
+
+class OnboardingResponse(BaseModel):
+    user: UserProfileResponse
+    accounts: list[AccountResponse]
+    recurring_obligation: ObligationResponse | None = None
+    safe_to_spend: SafeToSpendResult
+
+
+ONBOARDING_BILLS_PATTERN = "ONBOARDING_FIXED_BILLS"
 
 
 def _to_profile(user: User, settings: Settings) -> UserProfileResponse:
@@ -76,6 +112,7 @@ def _to_profile(user: User, settings: Settings) -> UserProfileResponse:
         ingest_email=f"{user.ingest_alias_token}@{settings.ingest_email_domain}",
         gmail_forward_status=user.gmail_forward_status,
         gmail_verify_url=user.gmail_verify_url,
+        gmail_verify_code=user.gmail_verify_code,
         settings_json=dict(user.settings_json or {}),
     )
 
@@ -117,7 +154,11 @@ async def issue_dev_token(
                 base_currency=payload.base_currency.upper(),
                 timezone=payload.timezone,
                 ingest_alias_token=f"u_{suffix}",
-                settings_json={"monthly_savings_target": "30000", "cycle_start_day": 1},
+                settings_json={
+                    "monthly_savings_target": "0",
+                    "cycle_start_day": 1,
+                    "onboarding_completed": False,
+                },
             )
             async with db.admin_session() as session:
                 session.add(user)
@@ -130,7 +171,11 @@ async def issue_dev_token(
             base_currency=payload.base_currency.upper(),
             timezone=payload.timezone,
             ingest_alias_token=f"u_dev_{suffix}",
-            settings_json={"monthly_savings_target": "30000", "cycle_start_day": 1},
+            settings_json={
+                "monthly_savings_target": "0",
+                "cycle_start_day": 1,
+                "onboarding_completed": False,
+            },
         )
         async with db.admin_session() as session:
             session.add(user)
@@ -162,6 +207,7 @@ async def create_sandbox_session(
         ingest_alias_token=f"u_demo_{suffix}",
         settings_json={
             "is_sandbox": True,
+            "onboarding_completed": True,
             "monthly_savings_target": "40000",
             "cycle_start_day": 1,
         },
@@ -335,6 +381,7 @@ async def login_with_google(
                 "google_sub": claims.sub,
                 "monthly_savings_target": "0",
                 "cycle_start_day": 1,
+                "onboarding_completed": False,
             },
         )
         async with db.admin_session() as session:
@@ -388,6 +435,182 @@ async def update_me(
             s_json["monthly_savings_target"] = str(payload.monthly_savings_target)
         if payload.cycle_start_day is not None:
             s_json["cycle_start_day"] = payload.cycle_start_day
+        if payload.onboarding_completed is not None:
+            s_json["onboarding_completed"] = payload.onboarding_completed
         user.settings_json = s_json
+        await session.flush()
+        return _to_profile(user, settings)
+
+
+@router.post("/onboarding", response_model=OnboardingResponse)
+async def complete_quick_onboarding(
+    payload: OnboardingRequest,
+    user_id: uuid.UUID = Depends(get_current_user_id),  # noqa: B008
+    settings: Settings = Depends(get_settings),  # noqa: B008
+    db: DatabaseManager = Depends(get_db_manager),  # noqa: B008
+) -> OnboardingResponse:
+    """Save 3-step quick onboarding preferences, starter wallets, fixed bills & Safe-to-Spend."""
+    eff_currency = payload.base_currency.upper()
+    eff_timezone = payload.timezone or (
+        "Asia/Tokyo" if eff_currency == "JPY" else "Asia/Ho_Chi_Minh"
+    )
+    try:
+        tz = ZoneInfo(eff_timezone)
+    except ZoneInfoNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Invalid timezone: {eff_timezone}",
+        ) from exc
+
+    async with db.tenant_session(user_id) as session:
+        user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+        user.base_currency = eff_currency
+        user.timezone = eff_timezone
+
+        s_json = dict(user.settings_json or {})
+        if payload.monthly_savings_target is not None:
+            s_json["monthly_savings_target"] = str(quantize_money(payload.monthly_savings_target))
+        elif "monthly_savings_target" not in s_json:
+            s_json["monthly_savings_target"] = "0"
+        s_json["onboarding_completed"] = payload.onboarding_completed
+        user.settings_json = s_json
+
+        # Upsert starter accounts cleanly (idempotent by case-insensitive name + currency)
+        existing_accounts = (
+            (await session.execute(select(Account).order_by(Account.created_at.asc())))
+            .scalars()
+            .all()
+        )
+        acct_index = {(a.name.strip().lower(), a.currency.upper()): a for a in existing_accounts}
+
+        for item in payload.accounts:
+            clean_name = item.name.strip()
+            if not clean_name:
+                continue
+            acct_ccy = (item.currency or eff_currency).upper()
+            bal = quantize_money(item.opening_balance)
+            key = (clean_name.lower(), acct_ccy)
+            existing_acct = acct_index.get(key)
+            if existing_acct is not None:
+                existing_acct.current_balance = bal
+                existing_acct.account_type = item.account_type
+                if item.institution is not None:
+                    existing_acct.institution = item.institution
+            else:
+                new_acct = Account(
+                    user_id=user_id,
+                    name=clean_name,
+                    institution=item.institution or clean_name,
+                    currency=acct_ccy,
+                    account_type=item.account_type,
+                    current_balance=bal,
+                )
+                session.add(new_acct)
+                acct_index[key] = new_acct
+
+        # Optional monthly fixed bills total (confirmed obligation inside current cycle)
+        cycle_start_day = int(s_json.get("cycle_start_day", 1) or 1)
+        effective_date = datetime.now(tz).date()
+        _, cycle_end = compute_cycle_bounds(effective_date, cycle_start_day)
+
+        existing_ob = (
+            await session.execute(
+                select(RecurringObligation).where(
+                    RecurringObligation.merchant_pattern == ONBOARDING_BILLS_PATTERN
+                )
+            )
+        ).scalar_one_or_none()
+
+        obligation_row: RecurringObligation | None = existing_ob
+        if payload.monthly_fixed_bills is not None:
+            if payload.monthly_fixed_bills > Decimal("0"):
+                bills_amt = quantize_money(payload.monthly_fixed_bills)
+                if existing_ob is not None:
+                    existing_ob.amount = bills_amt
+                    existing_ob.currency = eff_currency
+                    existing_ob.next_due_date = cycle_end
+                    existing_ob.is_confirmed = True
+                    obligation_row = existing_ob
+                else:
+                    obligation_row = RecurringObligation(
+                        user_id=user_id,
+                        name="Monthly Fixed Bills",
+                        merchant_pattern=ONBOARDING_BILLS_PATTERN,
+                        amount=bills_amt,
+                        currency=eff_currency,
+                        cadence="monthly",
+                        next_due_date=cycle_end,
+                        is_confirmed=True,
+                        detected_by="user",
+                    )
+                    session.add(obligation_row)
+            elif existing_ob is not None:
+                await session.delete(existing_ob)
+                obligation_row = None
+
+        await session.flush()
+
+        all_accounts = (
+            (await session.execute(select(Account).order_by(Account.created_at.asc())))
+            .scalars()
+            .all()
+        )
+        calc = SafeToSpendCalculator(fx_service=FxService(settings=settings))
+        sts = await calc.calculate(session, user_id=user_id)
+
+        return OnboardingResponse(
+            user=_to_profile(user, settings),
+            accounts=[
+                AccountResponse(
+                    id=a.id,
+                    name=a.name,
+                    institution=a.institution,
+                    currency=a.currency,
+                    account_type=a.account_type,
+                    last4_masked=a.last4_masked,
+                    current_balance=a.current_balance,
+                    last_reconciled_at=a.last_reconciled_at,
+                    created_at=a.created_at,
+                )
+                for a in all_accounts
+            ],
+            recurring_obligation=(
+                ObligationResponse(
+                    id=obligation_row.id,
+                    name=obligation_row.name,
+                    merchant_pattern=obligation_row.merchant_pattern,
+                    amount=obligation_row.amount,
+                    currency=obligation_row.currency,
+                    cadence=obligation_row.cadence,
+                    next_due_date=obligation_row.next_due_date,
+                    is_confirmed=obligation_row.is_confirmed,
+                    detected_by=obligation_row.detected_by,
+                    created_at=obligation_row.created_at,
+                )
+                if obligation_row is not None
+                else None
+            ),
+            safe_to_spend=sts,
+        )
+
+
+@router.post("/confirm-forwarding", response_model=UserProfileResponse)
+async def confirm_email_forwarding(
+    user_id: uuid.UUID = Depends(get_current_user_id),  # noqa: B008
+    settings: Settings = Depends(get_settings),  # noqa: B008
+    db: DatabaseManager = Depends(get_db_manager),  # noqa: B008
+) -> UserProfileResponse:
+    """Mark intercepted email forwarding verification as confirmed and purge short-TTL token."""
+    async with db.tenant_session(user_id) as session:
+        user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+        if user is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        user.gmail_forward_status = "verified"
+        user.gmail_verify_url = None
+        user.gmail_verify_code = None
+        user.gmail_verify_expires_at = None
         await session.flush()
         return _to_profile(user, settings)

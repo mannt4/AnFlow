@@ -271,7 +271,9 @@ _AMOUNT_PATTERNS: tuple[tuple[str, re.Pattern[str], Decimal], ...] = (
     ),
     (
         "JPY",
-        re.compile(r"([+-]?\d{1,3}(?:,\d{3})+|\d+)\s*(?:円|yên|yen|jpy)(?!\w)", re.IGNORECASE),
+        re.compile(
+            r"([+-]?\d{1,3}(?:,\d{3})+|\d+)\s*(?:円|yên|yen|jpy|y)(?!\w)", re.IGNORECASE
+        ),
         Decimal("1"),
     ),
     # Explicit USD: $42.50 / USD 42.50 / 42.50 USD

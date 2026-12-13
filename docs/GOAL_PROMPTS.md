@@ -113,39 +113,42 @@ Execute **Milestone 2: Pillar 2 (Entity Resolution & Multi-Currency Dedup), Pill
 
 ---
 
-## Phiên `/goal` #3 — Next.js Mobile-First PWA (3 Màn hình) + Recruiter Sandbox + Cloudflare Email Worker
+## Phiên `/goal` #3 — Next.js Mobile-First PWA (Nothing Aesthetic + Declarative UI) + Recruiter Sandbox + Cloudflare Worker
 
 ```text
 /goal
-Read `docs/ARCHITECTURE.md` and inspect `backend/` built in Milestones 1 & 2.
+Read `docs/ARCHITECTURE.md` AND `DESIGN.md` thoroughly, and inspect the existing `backend/` APIs (especially `backend/app/api/agent.py`, `backend/app/agent/graph.py`, `hitl.py`, `ledger.py`, `ingest.py`) built in Milestones 1 & 2.
 
-Execute **Milestone 3: Minimalist 3-Screen Mobile-First Next.js PWA, Progressive Onboarding, 1-Click Recruiter Sandbox Mode, and Cloudflare Email Worker**.
+Execute **Milestone 3: Minimalist 3-Screen Mobile-First Next.js PWA (Nothing Phone-inspired aesthetic + Lightweight Declarative Generative UI + `shadcn/ui` + `vaul`), Progressive Onboarding, 1-Click Recruiter Sandbox Mode, and Cloudflare Email Worker**.
 
 ### Scope to Build (Strictly Milestone 3)
 1. **Backend Sandbox & Showcase Support (`backend/app/api/sandbox.py`):**
-   - `POST /api/v1/sandbox/start`: Creates an isolated ephemeral demo user seeded with 90 days of realistic anonymized Tokyo (`JPY`) + Saigon (`VND`) multi-currency transactions, accounts (SMBC, Rakuten Card, PayPay, VCB, Cash), recurring subscriptions, and 3 pending HITL items.
+   - `POST /api/v1/sandbox/start`: Creates an isolated ephemeral demo user seeded with 90 days of realistic anonymized Tokyo (`JPY`: MUFG, PayPay, PayPay Card, PASMO, 7-Eleven) + Saigon (`VND`: VCB, Grab, Shopee, Cash) multi-currency transactions, accounts, recurring subscriptions, and 3 pending HITL items.
    - Showcase trigger endpoints:
      - `POST /api/v1/sandbox/simulate-drift`: Triggers a live sequence (unseen bank email -> template synthesis -> shadow validation -> active `$0` hit -> simulated bank HTML drift -> self-healing recovery) returning step-by-step latency, tier, and cost telemetry.
      - `POST /api/v1/sandbox/simulate-injection`: Triggers an Indirect Prompt Injection email attack and returns the sanitization + defense trace proving 0 ledger corruption.
-2. **Next.js Mobile-First PWA (`frontend/`):**
-   - Next.js App Router, TypeScript, Tailwind CSS, clean calm fintech aesthetic (minimalist, high readability, responsive mobile-first bottom nav + desktop layout, PWA `manifest.json` + icons).
+   - Add an opt-in parse-error report endpoint (`POST /api/v1/ingest/report-parse-error`) accepting ONLY PII-scrubbed redacted snippets (never raw emails) and incrementing an aggregate telemetry counter.
+2. **Next.js Mobile-First PWA (`frontend/`) — Strictly Following `DESIGN.md`:**
+   - Stack: Next.js App Router, TypeScript, Tailwind CSS, `shadcn/ui` primitives, **`vaul`** (physical mobile bottom sheets), `lucide-react`, `next/font/google` (`Plus Jakarta Sans` + `Noto Sans JP` + `JetBrains Mono`), PWA `manifest.json` + icons.
+   - **Aesthetic Contract (`DESIGN.md`):** Nothing OS × Calm Tokyo Fintech — Swiss-industrial monochrome matte Light + pure OLED Dark modes, subtle `.bg-dot-matrix` accents, razor-sharp `1px` hairline borders, mandatory `font-mono tabular-nums` on every financial figure, Nothing Signal Red (`#D71921`) strictly reserved for tiny live recording/telemetry/drift dots (NEVER scary red budgeting walls), ZERO purple/neon AI-slop gradients.
+   - **Do NOT install heavy external chat UI frameworks** (no CopilotKit/openui/agent-chat-ui); instead build **6 lightweight Declarative Generative UI React components** mapped directly to Milestone 2's existing `AgentChatResponse` + SSE `/api/v1/agent/chat/stream` endpoint!
    - **Strictly 3 Core Screens** (honor Explicit Non-Goals — zero bloat):
-     1. **Safe-to-Spend & Feed:** Hero Safe-to-Spend card (daily & cycle remaining in base currency + currency switcher `JPY`/`VND`), 1-tap **Guilt-Free Balance Reconciliation** modal, and transaction timeline showing original + converted amounts, category pills, transfer links, merged-duplicate badges, and an opt-in **"Report Parse Error (Redacted Preview)"** modal showing the PII-scrubbed snippet before submission.
-     2. **Quick Capture & 1-Tap HITL Inbox:** Multi-mode capture panel (**Batch History Screenshot** upload for PayPay/Suica/VCB/MoMo, **Receipt Photo**, **Hold-to-Talk 3s Voice** using browser MediaRecorder, **Quick-Text**, **CSV/PDF Statement**) + **Needs Review (HITL)** queue with 1-tap confirm/category buttons and instant feedback toast.
-     3. **AI Financial Analyst & Auto-Forward Setup:** Clean chat UI connected to the LangGraph Agent displaying grounded numeric tables, execution badges (`Typed Tool` vs. `Sandboxed SQL`), and proactive alerts (Ghost Subscriptions / Weekly Digest). Includes **Progressive Onboarding / Auto-Forward Settings** panel supporting **Gmail** and **Proton Mail** (noting Proton Free requires routing bank alerts to Gmail or manual/CSV fallback), with region presets (`Japan`: MUFG/PayPay Card/Rakuten/SMBC/Amazon JP/Wise, `Vietnam`, `Both`), 1-click copy filter string, unique `u_xxx@ingest.anflow.app` alias, and auto-surfaced **"Confirm Email Forwarding"** banner when the verification email arrives.
-   - **Landing / Auth Entry + 1-Click Recruiter Sandbox Mode:** Instant **"Launch Live Demo (No Sign-in)"** button + collapsible **"AI Engineering Showcase"** drawer inside Sandbox mode with live buttons for *Simulate Bank Template Drift*, *Simulate Prompt Injection*, and *Execution Trace & Cost Telemetry*.
+     1. **`Flow` (Safe-to-Spend & Multi-Currency Feed):** Hero Safe-to-Spend card (`.bg-dot-matrix` backdrop, `JPY`/`VND` base switcher, `Reconcile Balance` trigger opening a `vaul` Guilt-Free Reconciliation sheet) + grouped hairline transaction feed (original + converted `tabular-nums`, `MERGED` & `TRANSFER` badges, tap row -> `vaul` detail sheet with opt-in **"Report Parse Error (Redacted Preview)"**).
+     2. **`Capture` (Thumb-Zone Quick Capture & 1-Tap HITL Actionable Cards):** Thumb-zone capture pad (**Batch History Screenshot** for PayPay/PASMO/Suica/VCB/MoMo, **Hold-to-Talk 3s Voice** via MediaRecorder with live Nothing red pulse dot, **Receipt Photo**, **Quick-Text**, **CSV/PDF Statement**) + **Actionable Receipt/Transaction Cards** for pending HITL items (1-tap category pills + `Confirm` updating `pgvector` memory with instant mono toast feedback).
+     3. **`Analyst` (Declarative Generative UI Chat & Auto-Forward Setup):** Connects to `POST /api/v1/agent/chat/stream` (SSE) displaying a live Nothing-style mono node pipeline (`● ROUTER → ● TOOL/SQL → ● SYNTHESIZER`) and deterministically rendering `AgentChatResponse` into our 6 typed Declarative UI blocks (`SafeToSpendBlock`, `InlineMiniBarChart`, `SubscriptionRadarCard`, `AnomalySignalCard`, `GroundedTableCard`, collapsible `ExecutionTracePill` showing SQL AST/RLS verification & `trace_id`). Includes collapsible **Progressive Onboarding / Auto-Forward Setup** supporting **Gmail (Free)** and **Proton Mail (Paid — with clear Gmail tip for Proton Free)**, region presets (`Japan`: MUFG/PayPay Card/Rakuten/SMBC/Amazon JP/Wise, `Vietnam`, `Both`), 1-tap copy filter, unique `u_xxx@ingest.anflow.app` alias, and auto-surfaced **"Confirm Email Forwarding"** banner.
+   - **Landing / Auth Entry + 1-Click Recruiter Sandbox Mode:** Instant **"Launch Live Demo (No Sign-in)"** button + floating **`AI TELEMETRY`** pill opening a `vaul` **"AI Engineering Showcase"** drawer (*Simulate Bank Template Drift*, *Simulate Prompt Injection*, live Tier/Latency/Cost telemetry).
 3. **Cloudflare Email Worker (`workers/cloudflare-email/`):**
-   - Clean TypeScript Cloudflare Email Worker (`wrangler.toml`, `src/index.ts`) that receives inbound emails to `*@ingest.anflow.app`, parses MIME safely, signs the payload with HMAC-SHA256, and POSTs to FastAPI `/api/v1/ingest/email-webhook` with retry-safe error handling.
+   - Clean TypeScript Cloudflare Email Worker (`wrangler.toml`, `src/index.ts`) receiving inbound emails to `*@ingest.anflow.app`, parsing MIME safely, signing with HMAC-SHA256, and POSTing to FastAPI `/api/v1/ingest/email-webhook` with retry-safe error handling.
 4. **Update `docker-compose.yml`:**
    - Ensure a single `docker compose up --build` starts Postgres + Backend + Frontend cleanly in under 2 minutes with working Sandbox Mode out of the box.
 
 ### Definition of Done (Must Verify Before Finishing)
+- `backend` passes `pytest`, `ruff check .`, and `mypy app tests` (including new sandbox endpoints).
 - `frontend` passes `npm run lint`, `npm run typecheck` (or `tsc --noEmit`), and `npm run build` with zero errors.
 - `workers/cloudflare-email` passes TypeScript typecheck and unit tests for HMAC signing & alias extraction.
-- Start the full stack locally and verify end-to-end (via automated Playwright/browser or integration verification) that:
+- Start the full stack locally and perform **Visual + Functional E2E Verification** on BOTH **Mobile (`390×844`)** and **Desktop (`1280×800`)** viewports (capturing and reviewing real screenshots against every item in `DESIGN.md` Section 6 Anti-AI-Slop Checklist):
   - 1-Click Recruiter Sandbox boots with 90 days of JPY+VND data and accurate Safe-to-Spend.
-  - All 3 PWA screens work cleanly on both mobile viewport (390x844) and desktop viewport (1280x800).
-  - 1-tap HITL confirmation, Guilt-Free Reconciliation, AI Analyst query, Simulate Template Drift, and Simulate Prompt Injection all succeed with zero console/network errors.
+  - All 3 PWA screens, `vaul` bottom sheets, 1-tap HITL Actionable Cards, Guilt-Free Reconciliation, AI Analyst SSE stream + Inline Mini-Bar Chart + SQL Trace Pill, Simulate Template Drift, and Simulate Prompt Injection succeed with zero console/network errors and zero horizontal overflow on mobile.
 ```
 
 **Checklist giữa Phiên 3 & Phiên 4 (20–30 phút):**

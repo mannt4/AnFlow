@@ -1,0 +1,112 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Surfaces — Warm Matte Paper (Nothing Light) */
+  --bg-canvas: #F5F5F2;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #ECECE8;
+  --bg-elevated: #FAFAF8;
+
+  /* Ink & Borders — Crisp Swiss Contrast */
+  --fg-primary: #0D0D0D;
+  --fg-secondary: #575752;
+  --fg-muted: #70706A;
+  --border-hairline: #E2E2DC;
+  --border-strong: #C8C8C0;
+
+  /* Semantic Accents — Hyper-Restrained */
+  --accent-signal: #D71921;        /* Nothing Red: live pulse / recording dot / drift alert ONLY */
+  --accent-safe: #059669;          /* Safe-to-Spend headroom / verified badge */
+  --accent-safe-soft: #ECFDF5;
+  --accent-warn: #B45309;          /* Gentle amber for HITL needs-review / upcoming renewal */
+  --accent-warn-soft: #FFFBEB;
+
+  /* Radii & Spacing */
+  --radius-card: 16px;
+  --radius-pill: 9999px;
+  --radius-sheet: 24px;
+}
+
+.dark {
+  /* Surfaces — Pure Nothing OLED Carbon */
+  --bg-canvas: #080808;
+  --bg-surface: #121212;
+  --bg-subtle: #1B1B1B;
+  --bg-elevated: #171717;
+
+  /* Ink & Borders */
+  --fg-primary: #F5F5F2;
+  --fg-secondary: #A3A39E;
+  --fg-muted: #8A8A84;
+  --border-hairline: #242422;
+  --border-strong: #383834;
+
+  /* Semantic Accents */
+  --accent-signal: #FF2E36;
+  --accent-safe: #10B981;
+  --accent-safe-soft: rgba(16, 185, 129, 0.12);
+  --accent-warn: #F59E0B;
+  --accent-warn-soft: rgba(245, 158, 11, 0.12);
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
+    font-family: var(--font-plus-jakarta), var(--font-noto-jp), system-ui, sans-serif;
+    overflow-x: hidden;
+    min-height: 100dvh;
+  }
+}
+
+/* Signature Nothing Dot-Matrix Utility (Subtle, Low-Opacity) */
+.bg-dot-matrix {
+  background-image: radial-gradient(circle, currentColor 0.75px, transparent 0.75px);
+  background-size: 12px 12px;
+}
+
+/* Nothing Micro Hardware Label */
+.micro-label {
+  @apply text-[11px] font-mono uppercase tracking-[0.14em];
+  color: var(--fg-muted);
+}
+
+/* Strict Financial Number Utility */
+.money-num {
+  @apply font-mono tabular-nums whitespace-nowrap;
+}
+
+/* Subtle pulse for live telemetry / voice recording dot */
+@keyframes signal-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.82);
+  }
+}
+
+.animate-signal-dot {
+  animation: signal-pulse 1.3s ease-in-out infinite;
+}
+
+/* Hide scrollbars on horizontal chip strips while preserving scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

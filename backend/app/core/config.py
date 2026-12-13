@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     # Environment & logging
     app_env: Literal["development", "test", "production"] = "development"
     log_level: str = "INFO"
+    cors_allow_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    cors_allow_origin_regex: str | None = None
 
     # PostgreSQL connection strings (admin for migrations, app & readonly enforce RLS)
     database_admin_url: str = (
@@ -88,6 +90,10 @@ class Settings(BaseSettings):
     @property
     def langfuse_enabled(self) -> bool:
         return bool(self.langfuse_public_key and self.langfuse_secret_key)
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_allow_origins.split(",") if origin.strip()]
 
 
 @lru_cache(maxsize=1)
