@@ -56,6 +56,30 @@ class Settings(BaseSettings):
     # Pillar 1 declarative template lifecycle
     template_shadow_required_passes: int = Field(default=2, ge=1, le=10)
 
+    # Pillar 2 & 3 Intelligence / HITL thresholds
+    hitl_confidence_threshold: float = Field(default=0.80, ge=0.0, le=1.0)
+    fx_transfer_tolerance_pct: float = Field(default=0.05, ge=0.001, le=0.25)
+
+    # Multi-Currency FX Provider
+    fx_provider_url: str = "https://open.er-api.com/v6/latest"
+    fx_allow_live_fetch: bool = False
+
+    # Pillar 4 Safe SQL & Agent guardrails
+    safe_sql_statement_timeout_ms: int = Field(default=3000, ge=100, le=30000)
+    safe_sql_max_limit: int = Field(default=100, ge=1, le=100)
+    safe_sql_max_repair_attempts: int = Field(default=2, ge=0, le=5)
+
+    # Proactive Background Worker
+    enable_background_worker: bool = False
+    worker_poll_interval_seconds: int = Field(default=15, ge=1, le=3600)
+
+    # Auth & JWT / Google OAuth
+    jwt_secret_key: str = "dev-change-me-jwt-secret-key-32bytes-min"
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = Field(default=60 * 24 * 7, ge=5, le=60 * 24 * 30)
+    google_oauth_client_id: str | None = None
+    allow_dev_header_auth: bool = True
+
     # Observability (Langfuse — gracefully no-ops when unset)
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None

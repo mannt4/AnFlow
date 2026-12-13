@@ -12,7 +12,9 @@ All endpoints uphold Zero Raw-Email Retention and strict PostgreSQL RLS tenant i
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Literal
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated, Any, Literal
 
 from fastapi import (
     APIRouter,
@@ -21,17 +23,22 @@ from fastapi import (
     Form,
     Header,
     HTTPException,
+    Query,
     Request,
     UploadFile,
     status,
 )
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
+from app.core.auth import decode_access_token, get_current_user_id
 from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager, get_db_manager
 from app.core.security import extract_ingest_alias, verify_webhook_signature
+from app.db.models import IngestJob
 from app.ingestion.schemas import IngestResult
 from app.ingestion.service import IngestionService
+from app.llm.gateway import LLMGateway, get_llm_gateway
 
 router = APIRouter(prefix="/api/v1/ingest", tags=["ingest"])
 
@@ -62,9 +69,28 @@ class MockEmailPayload(BaseModel):
     message_id: str | None = Field(default=None, max_length=255)
 
 
-def get_ingestion_service() -> IngestionService:
+def get_ingestion_service(
+    settings: Settings = Depends(get_settings),  # noqa: B008
+    db: DatabaseManager = Depends(get_db_manager),  # noqa: B008
+    gateway: LLMGateway = Depends(get_llm_gateway),  # noqa: B008
+) -> IngestionService:
     """FastAPI dependency returning an `IngestionService` wired to shared DB & LLM gateway."""
-    return IngestionService()
+    return IngestionService(db=db, gateway=gateway, settings=settings)
+
+
+class IngestJobSummary(BaseModel):
+    id: uuid.UUID
+    channel: str
+    job_type: str
+    status: str
+    attempts: int
+    extraction_tier: str | None = None
+    latency_ms: int | None = None
+    estimated_cost_usd: Decimal
+    error_code: str | None = None
+    result_json: dict[str, Any] | None = None
+    created_at: datetime
+    completed_at: datetime | None = None
 
 
 @router.post("/email-webhook", response_model=IngestResult)
@@ -167,13 +193,15 @@ async def ingest_multimodal(
     ],
     user_id: Annotated[uuid.UUID | None, Form()] = None,
     x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
     text: Annotated[str | None, Form()] = None,
     source_hint: Annotated[str | None, Form()] = None,
     file: Annotated[UploadFile | None, File()] = None,
+    settings: Settings = Depends(get_settings),  # noqa: B008
     service: IngestionService = Depends(get_ingestion_service),  # noqa: B008
 ) -> IngestResult:
     """Multimodal ingestion for batch screenshots, receipts, 3s voice audio, and quick-text."""
-    resolved_uid = _resolve_user_uuid(user_id, x_user_id)
+    resolved_uid = _resolve_user_uuid(user_id, x_user_id, authorization, settings)
 
     file_bytes: bytes | None = None
     mime_type: str | None = None
@@ -207,11 +235,13 @@ async def ingest_statement(
     file: Annotated[UploadFile, File()],
     user_id: Annotated[uuid.UUID | None, Form()] = None,
     x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
     currency_hint: Annotated[str | None, Form()] = None,
+    settings: Settings = Depends(get_settings),  # noqa: B008
     service: IngestionService = Depends(get_ingestion_service),  # noqa: B008
 ) -> IngestResult:
     """Import CSV or PDF bank statement with PII scrubbing, chunking, and idempotent dedup."""
-    resolved_uid = _resolve_user_uuid(user_id, x_user_id)
+    resolved_uid = _resolve_user_uuid(user_id, x_user_id, authorization, settings)
     filename = file.filename or "statement.csv"
     lower_name = filename.lower()
     mime_type = (file.content_type or "").lower()
@@ -249,7 +279,53 @@ async def ingest_statement(
     )
 
 
-def _resolve_user_uuid(form_uid: uuid.UUID | None, header_uid: str | None) -> uuid.UUID:
+@router.get("/jobs", response_model=list[IngestJobSummary])
+async def list_ingest_jobs(
+    limit: int = Query(default=30, ge=1, le=200),
+    user_id: uuid.UUID = Depends(get_current_user_id),  # noqa: B008
+    db: DatabaseManager = Depends(get_db_manager),  # noqa: B008
+) -> list[IngestJobSummary]:
+    """List recent ingestion & async background jobs for the authenticated user."""
+    async with db.readonly_tenant_session(user_id) as session:
+        rows = (
+            (
+                await session.execute(
+                    select(IngestJob).order_by(IngestJob.created_at.desc()).limit(limit)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [
+            IngestJobSummary(
+                id=j.id,
+                channel=j.channel,
+                job_type=j.job_type,
+                status=j.status,
+                attempts=j.attempts,
+                extraction_tier=j.extraction_tier,
+                latency_ms=j.latency_ms,
+                estimated_cost_usd=j.estimated_cost_usd,
+                error_code=j.error_code,
+                result_json=j.result_json,
+                created_at=j.created_at,
+                completed_at=j.completed_at,
+            )
+            for j in rows
+        ]
+
+
+def _resolve_user_uuid(
+    form_uid: uuid.UUID | None,
+    header_uid: str | None,
+    authorization: str | None,
+    settings: Settings,
+) -> uuid.UUID:
+    if authorization:
+        scheme, _, token = authorization.strip().partition(" ")
+        if scheme.lower() == "bearer" and token.strip():
+            claims = decode_access_token(token.strip(), settings=settings)
+            return uuid.UUID(claims.sub)
     if form_uid is not None:
         return form_uid
     if header_uid:
@@ -262,5 +338,5 @@ def _resolve_user_uuid(form_uid: uuid.UUID | None, header_uid: str | None) -> uu
             ) from exc
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
-        detail="user_id form field or X-User-Id header is required",
+        detail="Authorization Bearer token, user_id form field, or X-User-Id header is required",
     )

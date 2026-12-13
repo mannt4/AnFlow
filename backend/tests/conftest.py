@@ -15,7 +15,7 @@ from app.core.config import Settings
 from app.core.database import DatabaseManager, get_db_manager
 from app.db.models import ParserTemplate, User
 from app.ingestion.service import IngestionService
-from app.llm.gateway import LLMGateway
+from app.llm.gateway import LLMGateway, get_llm_gateway
 from app.llm.mock_provider import MockLLMProvider
 from app.main import create_app
 
@@ -106,6 +106,7 @@ async def api_client(
 
     app.dependency_overrides[get_settings] = lambda: test_settings
     app.dependency_overrides[get_db_manager] = lambda: db_manager
+    app.dependency_overrides[get_llm_gateway] = lambda: llm_gateway
     app.dependency_overrides[get_ingestion_service] = lambda: service
 
     transport = ASGITransport(app=app)

@@ -412,6 +412,9 @@ class IngestJob(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    job_type: Mapped[str] = mapped_column(
+        String(48), nullable=False, default="ingest", server_default=text("'ingest'")
+    )
     status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="queued", server_default=text("'queued'")
     )
@@ -424,6 +427,11 @@ class IngestJob(Base):
         Numeric(10, 6), nullable=False, default=Decimal("0"), server_default=text("0")
     )
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -439,4 +447,48 @@ class IngestJob(Base):
             "('template', 'llm', 'dropped_otp', 'gmail_verify')",
             name="ck_ingest_jobs_extraction_tier",
         ),
+        Index("ix_ingest_jobs_status_scheduled", "status", "scheduled_for", "created_at"),
+    )
+
+
+class ProactiveAlert(Base):
+    __tablename__ = "proactive_alerts"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    alert_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    dedup_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    is_dismissed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "alert_type IN ("
+            "'ghost_subscription', 'weekly_digest', 'spending_anomaly', 'reconcile_reminder')",
+            name="ck_proactive_alerts_type",
+        ),
+        Index(
+            "uq_proactive_alerts_user_dedup",
+            "user_id",
+            "dedup_key",
+            unique=True,
+            postgresql_where=text("dedup_key IS NOT NULL"),
+        ),
+        Index("ix_proactive_alerts_user_created", "user_id", "created_at"),
     )

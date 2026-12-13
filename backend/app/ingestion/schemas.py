@@ -241,11 +241,19 @@ class PersistedTransactionSummary(BaseModel):
     tx_type: TxType
     amount_original: Decimal
     currency_original: str
+    amount_base: Decimal | None = None
+    fx_rate_to_base: Decimal | None = None
     occurred_at: datetime
     merchant_raw_sanitized: str
     source_channel: SourceChannel
     confidence_score: float
     status: str
+    category_slug: str | None = None
+    categorization_tier: str | None = None
+    resolution_action: str = "none"
+    primary_tx_id: uuid.UUID | None = None
+    transfer_group_id: uuid.UUID | None = None
+    account_id: uuid.UUID | None = None
 
 
 class IngestResult(BaseModel):

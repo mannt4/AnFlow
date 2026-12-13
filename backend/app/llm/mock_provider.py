@@ -92,6 +92,14 @@ class MockLLMProvider:
 
         if task_kind == "synthesize_template":
             content = json.dumps(_mock_synthesize_template(user_text, meta), ensure_ascii=False)
+        elif task_kind == "entity_resolution_tie_breaker":
+            content = json.dumps(_mock_entity_resolution(user_text, meta), ensure_ascii=False)
+        elif task_kind == "categorize_transaction":
+            content = json.dumps(_mock_categorize_transaction(user_text, meta), ensure_ascii=False)
+        elif task_kind == "agent_router":
+            content = json.dumps(_mock_agent_router(user_text, meta), ensure_ascii=False)
+        elif task_kind in ("generate_safe_sql", "repair_safe_sql"):
+            content = json.dumps(_mock_generate_safe_sql(user_text, meta), ensure_ascii=False)
         elif embedded_payload is not None:
             content = json.dumps(embedded_payload, ensure_ascii=False)
         elif task_kind.startswith("extract_") or (
@@ -502,4 +510,185 @@ def _mock_synthesize_template(prompt_text: str, meta: dict[str, Any]) -> dict[st
         "timezone_hint": "Asia/Tokyo",
         "decimal_separator": ".",
         "thousands_separator": ",",
+    }
+
+
+def _mock_entity_resolution(prompt_text: str, meta: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic offline tie-breaker for ambiguous Pillar 2 entity resolution pairs."""
+    lower = prompt_text.lower()
+    context_kind = str(meta.get("context_kind", ""))
+
+    if context_kind in ("cross_currency_transfer", "domestic_transfer"):
+        if any(
+            k in lower
+            for k in (
+                "wise",
+                "transfer",
+                "remit",
+                "vcb",
+                "mufg",
+                "paypay",
+                "pasmo",
+                "suica",
+                "card",
+                "self",
+            )
+        ):
+            return {
+                "relation": "internal_transfer",
+                "confidence": 0.88,
+                "reason": "Cross-account matching transfer legs within FX/amount tolerance",
+            }
+        return {
+            "relation": "distinct",
+            "confidence": 0.72,
+            "reason": "Insufficient transfer evidence across unrelated accounts",
+        }
+
+    # Receipt + bank/card or cross-channel dedup tie-breaker
+    if any(
+        k in lower for k in ("grab", "amazon", "shopee", "uber", "receipt_photo", "paypay", "aeon")
+    ):
+        return {
+            "relation": "duplicate_merge",
+            "confidence": 0.87,
+            "reason": "Same underlying purchase across receipt and payment rail",
+        }
+    return {
+        "relation": "distinct",
+        "confidence": 0.78,
+        "reason": "Distinct merchants with insufficient overlap",
+    }
+
+
+def _mock_categorize_transaction(prompt_text: str, meta: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic offline Tier 1 categorizer with realistic confidence calibration."""
+    merch_match = re.search(r"Merchant:\s*(.+)", prompt_text)
+    merchant = merch_match.group(1).strip() if merch_match else prompt_text
+    tx_type = str(meta.get("tx_type", "expense"))
+
+    if tx_type == "income":
+        lower = merchant.lower()
+        if any(k in lower for k in ("salary", "payroll", "lương", "給与")):
+            return {
+                "category_slug": "salary",
+                "confidence": 0.92,
+                "reasoning": "Matched salary keyword",
+            }
+        return {
+            "category_slug": "other_income",
+            "confidence": 0.60,
+            "reasoning": "Unfamiliar income source; route to HITL",
+        }
+
+    inferred = _infer_category_hint(merchant)
+    if inferred != "other_expense":
+        return {
+            "category_slug": inferred,
+            "confidence": 0.88,
+            "reasoning": f"Recognized merchant domain -> {inferred}",
+        }
+
+    # Unfamiliar / personal / local merchants get calibrated low confidence (< 0.80 -> HITL!)
+    return {
+        "category_slug": "other_expense",
+        "confidence": 0.55,
+        "reasoning": "Unfamiliar merchant without personal memory; routing to HITL inbox",
+    }
+
+
+def _mock_agent_router(prompt_text: str, _meta: dict[str, Any]) -> dict[str, Any]:
+    lower = prompt_text.lower()
+    if any(
+        k in lower for k in ("safe to spend", "safe-to-spend", "left to spend", "chi tiêu an toàn")
+    ):
+        return {
+            "intent": "safe_to_spend",
+            "selected_tool": "calculate_safe_to_spend",
+            "tool_args": {},
+            "reasoning": "User asked for safe-to-spend balance",
+        }
+    if any(k in lower for k in ("reconcile", "actual balance", "cash drift", "đối chiếu")):
+        return {
+            "intent": "reconcile_balance",
+            "selected_tool": "reconcile_account_balance",
+            "tool_args": {},
+            "reasoning": "User requested account balance reconciliation",
+        }
+    if any(k in lower for k in ("subscription", "recurring", "ghost", "định kỳ", "サブスク")):
+        return {
+            "intent": "standard_analytics",
+            "selected_tool": "detect_recurring_subscriptions",
+            "tool_args": {"lookback_days": 120},
+            "reasoning": "User asked about recurring subscriptions",
+        }
+    if any(k in lower for k in ("anomal", "unusual", "spike", "bất thường")):
+        return {
+            "intent": "standard_analytics",
+            "selected_tool": "detect_spending_anomalies",
+            "tool_args": {"period_days": 30},
+            "reasoning": "User asked for spending anomaly detection",
+        }
+    if any(
+        k in lower
+        for k in (
+            "spending",
+            "spent",
+            "breakdown",
+            "how much",
+            "total",
+            "expense",
+            "chi tiêu",
+            "支出",
+        )
+    ):
+        return {
+            "intent": "standard_analytics",
+            "selected_tool": "get_spending_breakdown",
+            "tool_args": {"group_by": "category", "currency_mode": "base"},
+            "reasoning": "User asked for spending breakdown",
+        }
+    return {
+        "intent": "ad_hoc_sql",
+        "selected_tool": None,
+        "tool_args": {},
+        "reasoning": "Ad-hoc analytical query routed to sandboxed Safe SQL",
+    }
+
+
+def _mock_generate_safe_sql(prompt_text: str, _meta: dict[str, Any]) -> dict[str, Any]:
+    """Generate clean read-only Postgres SQL over whitelisted analytical tables."""
+    lower = prompt_text.lower()
+    if "merchant" in lower or "top" in lower or "most expensive" in lower or "largest" in lower:
+        sql = (
+            "SELECT merchant_raw_sanitized, currency_original, "
+            "SUM(amount_base) AS total_amount_base, COUNT(*) AS tx_count "
+            "FROM v_spending_transactions "
+            "WHERE tx_type = 'expense' "
+            "GROUP BY merchant_raw_sanitized, currency_original "
+            "ORDER BY total_amount_base DESC LIMIT 20"
+        )
+    elif "account" in lower or "balance" in lower:
+        sql = (
+            "SELECT name, account_type, currency, current_balance "
+            "FROM accounts ORDER BY current_balance DESC LIMIT 50"
+        )
+    elif "currency" in lower or "jpy" in lower or "vnd" in lower:
+        sql = (
+            "SELECT currency_original, COUNT(*) AS tx_count, "
+            "SUM(amount_original) AS total_original, SUM(amount_base) AS total_base "
+            "FROM v_spending_transactions "
+            "WHERE tx_type = 'expense' "
+            "GROUP BY currency_original ORDER BY total_base DESC LIMIT 20"
+        )
+    else:
+        sql = (
+            "SELECT category_slug, COUNT(*) AS tx_count, SUM(amount_base) AS total_base "
+            "FROM v_spending_transactions "
+            "WHERE tx_type = 'expense' "
+            "GROUP BY category_slug ORDER BY total_base DESC LIMIT 50"
+        )
+    return {
+        "sql": sql,
+        "explanation": "Read-only analytical query over RLS-protected spending transactions",
     }

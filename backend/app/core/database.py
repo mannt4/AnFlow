@@ -134,6 +134,19 @@ class DatabaseManager:
                 return None
             return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
 
+    async def resolve_user_id_by_email(self, email: str) -> uuid.UUID | None:
+        """Resolve a user UUID from an email address via narrow SECURITY DEFINER SQL function."""
+        factory = async_sessionmaker(self.app_engine, expire_on_commit=False)
+        async with factory() as session, session.begin():
+            result = await session.execute(
+                text("SELECT resolve_user_id_by_email(:email)"),
+                {"email": email.strip().lower()},
+            )
+            value = result.scalar_one_or_none()
+            if value is None:
+                return None
+            return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+
 
 def _validate_uuid(value: uuid.UUID) -> uuid.UUID:
     if not isinstance(value, uuid.UUID):
