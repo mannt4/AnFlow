@@ -1,0 +1,208 @@
+# AnFlow — 4 Phiên `/goal` Triển khai Chuẩn Production
+
+> **Cách dùng:**
+> 1. Mở **một session Antigravity mới** trong workspace `/Users/user/Development/personal-finance-agent`.
+> 2. Gõ `/goal` và dán nguyên nội dung **Phiên tương ứng** bên dưới (làm tuần tự Phiên 1 → 2 → 3 → 4).
+> 3. Sau khi mỗi phiên hoàn tất, dành 15–30 phút chạy thử thực tế (nhất là với ảnh PayPay/Suica/VCB/MoMo & email thật của bạn), review code và `git commit` sạch từng milestone để lịch sử Git đẹp cho portfolio.
+
+---
+
+## Phiên `/goal` #1 — Foundation + Pillar 1 (Privacy Gate & Self-Healing Multimodal Ingestion)
+
+```text
+/goal
+Read `docs/ARCHITECTURE.md` thoroughly first — it is our Single Source of Truth for **AnFlow**.
+
+Execute **Milestone 1: Monorepo Foundation, Database Schema + RLS, Local Privacy Gate, LiteLLM Gateway, and Pillar 1 (Self-Healing Declarative Template Engine + Multimodal Extraction)**.
+
+### Scope to Build (Strictly Milestone 1)
+1. **Monorepo & Local Infrastructure:**
+   - Initialize clean git-friendly structure (`backend/`, `evals/`, `workers/`, `.gitignore`, `.env.example`, `docker-compose.yml`).
+   - CRITICAL in `.gitignore`: Explicitly ignore `evals/datasets/raw_staging/` and `evals/datasets/private_holdout/` from Day 1 so real bank emails/screenshots can NEVER be accidentally committed to Git.
+   - `backend/` using Python 3.12+, `uv` or `pyproject.toml`, FastAPI, SQLAlchemy 2.0 (async), Alembic, Pydantic v2, Ruff, mypy, pytest.
+   - `docker-compose.yml` running `postgres` (`pgvector/pgvector:pg16`) and `backend` cleanly.
+2. **PostgreSQL Schema, `pgvector`, and Row-Level Security (RLS):**
+   - Create Alembic migrations for ALL core tables defined in `docs/ARCHITECTURE.md` Section 5 (`users`, `accounts`, `categories`, `transactions`, `parser_templates`, `category_memory`, `user_rules`, `recurring_obligations`, `fx_rates_daily`, `ingest_jobs`).
+   - Enable `pgvector` extension, create vector index on `category_memory.embedding`, seed default multilingual categories (`EN`/`VI`/`JA`), create PostgreSQL `readonly_agent` role, and enforce strict **RLS tenant isolation policies** on every user-owned table using `app.current_user_id`.
+   - Implement an async DB session helper that sets `SET LOCAL app.current_user_id = :uid` cleanly.
+3. **Local Privacy & Security Gate (`backend/app/privacy/`):**
+   - **OTP & Auth Dropper:** Detect and drop OTP / 2FA / password reset emails across `VN`/`JP`/`EN`.
+   - **Email Forwarding Verification Interceptor:** Detect forwarding confirmation emails from Gmail (`forwarding-noreply@google.com`), Proton Mail, and Outlook/iCloud, extract confirmation URL/code to update user onboarding state, and drop the raw payload.
+   - **Deterministic Local PII Scrubber:** Mask full bank account numbers, card numbers (keep last 4 as `[CARD_XXXX]`), phone numbers, delivery addresses, and personal emails across VN/JP/US formats BEFORE any LLM call or log.
+   - **Untrusted Input Guard:** Explicit untrusted-data framing and basic prompt-injection heuristics/logging.
+4. **LLM Gateway (`backend/app/llm/`):**
+   - Implement provider-agnostic gateway via `LiteLLM` supporting Gemini Flash (Tier 1 Multimodal), Gemini Pro/Claude Sonnet (Tier 2), OpenAI fallback, multilingual embeddings, optional BYOK/Ollama config, and Langfuse callback hooks (gracefully no-op if Langfuse keys are unset).
+   - Provide clean mock/deterministic test double support so unit/integration tests run offline at $0 without requiring live API keys.
+5. **Pillar 1 — Self-Healing Declarative Template Engine & Multimodal Extractor (`backend/app/ingestion/`):**
+   - Strict `ExtractedTransactionBatch` Pydantic v2 schema.
+   - **Declarative Template Engine** (JSON spec with CSS/XPath selectors + named regexes + currency/date normalizers — NEVER use `eval()` or `exec()`).
+   - Full lifecycle state machine: `candidate` -> `shadow` (parallel validation against LLM for 2–3 hits) -> `active` ($0, <20ms) -> `degraded` (automatic fallback to Tier 2 LLM + re-synthesis on bank HTML drift).
+   - **Unified Multimodal Extractor:** Support Email HTML, **Batch Screenshot History** (8–15 transactions from 1 image of PayPay/PASMO/Suica/VCB/MoMo), paper receipts, 3s mixed VN/JP/EN voice audio, quick-text, and CSV/PDF upload (**with automatic `Shift-JIS`/`cp932` & `UTF-8-SIG` detection** for MUFG/PayPay Japanese CSV exports).
+   - **Ingestion API (`backend/app/api/ingest.py`):** HMAC-verified webhook endpoint for Cloudflare Email Workers + local `/api/v1/ingest/mock-email`, `/api/v1/ingest/multimodal`, and `/api/v1/ingest/statement` endpoints with Zero Raw-Email Retention.
+
+### Explicit Out-of-Scope for Milestone 1
+- Do NOT build the Next.js frontend yet (Milestone 3).
+- Do NOT build Entity Resolution, Active-Learning Memory, or LangGraph Agent yet (Milestone 2).
+
+### Definition of Done (Must Verify Before Finishing)
+- `docker compose up -d postgres` starts cleanly and `alembic upgrade head` succeeds idempotently.
+- Comprehensive `pytest` suite passes 100%, including:
+  - RLS tenant isolation test proving User A cannot query User B's rows under `readonly_agent` or app session.
+  - PII Scrubber & OTP Dropper & Gmail verification interceptor tests on realistic VN/JP/US email samples.
+  - Declarative Template full lifecycle test: Unseen email -> LLM extract + candidate synth -> Shadow validation -> Promotion to `active` -> HTML Drift triggers automatic degradation & self-healing recovery.
+  - Multimodal batch extraction contract tests (including multi-currency split `"trưa ăn ramen 1100 yên, chuyển mẹ 5 triệu"`).
+- `ruff check` and `mypy` pass with zero errors.
+```
+
+**Checklist giữa Phiên 1 & Phiên 2 (15 phút):**
+- Chạy `pytest` kiểm tra toàn bộ test xanh.
+- Thử nạp thử 1–2 mẫu email giả lập / ảnh lịch sử qua Swagger UI (`http://localhost:8000/docs`) với Gemini API Key miễn phí của bạn.
+- `git init && git add . && git commit -m "feat: foundation, postgres RLS, privacy gate, and self-healing extraction pipeline"`
+
+---
+
+## Phiên `/goal` #2 — Pillars 2, 3, 4 (Entity Resolution, Active Memory, Cash-Flow Ledger & LangGraph Agent)
+
+```text
+/goal
+Read `docs/ARCHITECTURE.md` and inspect the existing `backend/` codebase built in Milestone 1.
+
+Execute **Milestone 2: Pillar 2 (Entity Resolution & Multi-Currency Dedup), Pillar 3 (Personalized Active-Learning Memory & HITL), Multi-Currency Cash-Flow Ledger (Safe-to-Spend & Guilt-Free Reconciliation), and Pillar 4 (LangGraph Deterministic Financial Agent + Safe SQL + Proactive Worker)**.
+
+### Scope to Build (Strictly Milestone 2)
+1. **Pillar 2 — Cross-Account Entity Resolution & Multi-Currency Dedup (`backend/app/intelligence/resolution.py`):**
+   - Stage 1: Deterministic candidate blocking by `user_id`, time window, and exact/FX-adjusted amount band (+/-5% fee tolerance for cross-currency transfers).
+   - Stage 2: Semantic / Tier 1 LLM tie-breaker only for ambiguous pairs.
+   - Handle: (a) Receipt + Bank/Card merge (`status = merged_duplicate`, `primary_tx_id`, preserving richer merchant/item metadata), (b) Batch screenshot/CSV vs. existing email idempotent dedup (e.g., PayPay CSV/screenshot + PayPay Card email), (c) Cross-currency internal transfers (e.g., Wise JPY -> VCB VND) and domestic repayments/top-ups (e.g., MUFG -> PayPay Card repayment or MUFG/PayPay Card -> PayPay/PASMO charge) via shared `transfer_group_id` and `tx_type = 'transfer'`.
+2. **Pillar 3 — Personalized Active-Learning Categorizer & HITL (`backend/app/intelligence/memory.py`):**
+   - 3-tier cost-ordered classifier: User explicit rules ($0) -> `pgvector` multilingual cosine similarity memory ($0 LLM) -> Tier 1 LLM fallback with confidence calibration.
+   - Confidence `< 0.80` routes transactions to `status = 'needs_review'` (HITL inbox).
+   - HITL API (`backend/app/api/hitl.py`): List pending items, 1-tap confirm/edit category or transfer link -> immediately updates `category_memory` vector + auto-suggests creating a `user_rule` when >= 2 consistent corrections occur.
+3. **Multi-Currency Cash-Flow Ledger & Safe-to-Spend (`backend/app/ledger/`):**
+   - Daily FX rate service (`fx_rates_daily`) with free public FX provider + cached fallback + exact `Decimal` math (never float for money!).
+   - Deterministic **Safe-to-Spend** calculator: `(Current Liquid Balances - Upcoming Confirmed Recurring Obligations - Monthly Savings Target)` per remaining day & week in user's `base_currency`, excluding `transfer` and `merged_duplicate` rows from spending totals.
+   - **Guilt-Free Reconciliation** endpoint: User submits actual account/cash balance -> computes drift and inserts a clean `tx_type = 'adjustment'` (`Unlogged Cash / Drift`) record without corrupting category budgets.
+   - Wire full end-to-end ingestion pipeline: `Ingest -> Privacy Gate -> Extraction -> Entity Resolution -> Active Memory -> Ledger/HITL`.
+4. **Pillar 4 — LangGraph Deterministic Financial Agent (`backend/app/agent/`):**
+   - Explicit LangGraph State Machine (`router_node -> typed_tools_node | safe_sql_node -> synthesizer_node`, with bounded retries and full Langfuse trace metadata).
+   - **Typed Deterministic Tools (80% queries, 0% LLM arithmetic):** `calculate_safe_to_spend`, `get_spending_breakdown`, `detect_recurring_subscriptions`, `detect_spending_anomalies`, `reconcile_account_balance`.
+   - **Sandboxed Read-Only Text-to-SQL Tool (20% ad-hoc queries):**
+     - `sqlglot` AST validator allowing ONLY single `SELECT` over whitelisted tables/views (strictly rejecting DML, DDL, CTE writes, `pg_catalog`, `information_schema`).
+     - Executes via PostgreSQL `readonly_agent` role inside `SET TRANSACTION READ ONLY` + `SET LOCAL app.current_user_id = :uid` (enforcing RLS) + `statement_timeout = '3000ms'` + enforced `LIMIT <= 100`.
+     - Up to 2 bounded SQL self-repair attempts.
+   - **Proactive Background Worker (`backend/app/workers/`):** Postgres-backed async job queue (`ingest_jobs`) + periodic Ghost Subscription Hunter & Weekly Guilt-Free Digest generator.
+5. **Auth & REST APIs (`backend/app/api/`):**
+   - Clean JWT / Google OAuth-ready auth + Dev/Sandbox token support, full REST endpoints for Ledger, Accounts, Safe-to-Spend, HITL, Recurring Obligations, and Agent Chat (with streaming or structured trace payload).
+
+### Explicit Out-of-Scope for Milestone 2
+- Do NOT build the Next.js frontend yet (Milestone 3).
+
+### Definition of Done (Must Verify Before Finishing)
+- All `pytest` unit + integration tests pass 100%, including:
+  - Entity resolution tests: Grab+Visa merge, Wise JPY->VND transfer linking, negative near-duplicate test (two distinct coffees 20 minutes apart MUST NOT falsely merge).
+  - Active-learning test proving repeated user HITL feedback shifts subsequent identical/similar transactions from LLM fallback to `pgvector`/rule auto-confirm at $0 LLM cost.
+  - Exact `Decimal` Safe-to-Spend & Guilt-Free Reconciliation accounting tests across mixed `JPY` + `VND` accounts.
+  - Safe SQL security tests: AST blocks `DROP`/`DELETE`/`UPDATE`/`INSERT`/`pg_catalog`; RLS proves even a crafted `SELECT * FROM transactions` without `WHERE` ONLY returns the active user's rows.
+  - End-to-end pipeline test from mock email -> ledger -> LangGraph Agent query returning exact grounded numbers.
+- `ruff check` and `mypy` pass cleanly.
+```
+
+**Checklist giữa Phiên 2 & Phiên 3 (20 phút):**
+- Test thử chuỗi đầy đủ qua API: nạp email giả lập + ảnh lịch sử PayPay/VCB + hỏi Agent bằng tiếng Việt trộn Nhật (*"Tuần này mình còn được tiêu an toàn bao nhiêu yên?"*).
+- `git add . && git commit -m "feat: entity resolution, pgvector active memory, safe-to-spend ledger, and langgraph safe-sql agent"`
+
+---
+
+## Phiên `/goal` #3 — Next.js Mobile-First PWA (3 Màn hình) + Recruiter Sandbox + Cloudflare Email Worker
+
+```text
+/goal
+Read `docs/ARCHITECTURE.md` and inspect `backend/` built in Milestones 1 & 2.
+
+Execute **Milestone 3: Minimalist 3-Screen Mobile-First Next.js PWA, Progressive Onboarding, 1-Click Recruiter Sandbox Mode, and Cloudflare Email Worker**.
+
+### Scope to Build (Strictly Milestone 3)
+1. **Backend Sandbox & Showcase Support (`backend/app/api/sandbox.py`):**
+   - `POST /api/v1/sandbox/start`: Creates an isolated ephemeral demo user seeded with 90 days of realistic anonymized Tokyo (`JPY`) + Saigon (`VND`) multi-currency transactions, accounts (SMBC, Rakuten Card, PayPay, VCB, Cash), recurring subscriptions, and 3 pending HITL items.
+   - Showcase trigger endpoints:
+     - `POST /api/v1/sandbox/simulate-drift`: Triggers a live sequence (unseen bank email -> template synthesis -> shadow validation -> active `$0` hit -> simulated bank HTML drift -> self-healing recovery) returning step-by-step latency, tier, and cost telemetry.
+     - `POST /api/v1/sandbox/simulate-injection`: Triggers an Indirect Prompt Injection email attack and returns the sanitization + defense trace proving 0 ledger corruption.
+2. **Next.js Mobile-First PWA (`frontend/`):**
+   - Next.js App Router, TypeScript, Tailwind CSS, clean calm fintech aesthetic (minimalist, high readability, responsive mobile-first bottom nav + desktop layout, PWA `manifest.json` + icons).
+   - **Strictly 3 Core Screens** (honor Explicit Non-Goals — zero bloat):
+     1. **Safe-to-Spend & Feed:** Hero Safe-to-Spend card (daily & cycle remaining in base currency + currency switcher `JPY`/`VND`), 1-tap **Guilt-Free Balance Reconciliation** modal, and transaction timeline showing original + converted amounts, category pills, transfer links, merged-duplicate badges, and an opt-in **"Report Parse Error (Redacted Preview)"** modal showing the PII-scrubbed snippet before submission.
+     2. **Quick Capture & 1-Tap HITL Inbox:** Multi-mode capture panel (**Batch History Screenshot** upload for PayPay/Suica/VCB/MoMo, **Receipt Photo**, **Hold-to-Talk 3s Voice** using browser MediaRecorder, **Quick-Text**, **CSV/PDF Statement**) + **Needs Review (HITL)** queue with 1-tap confirm/category buttons and instant feedback toast.
+     3. **AI Financial Analyst & Auto-Forward Setup:** Clean chat UI connected to the LangGraph Agent displaying grounded numeric tables, execution badges (`Typed Tool` vs. `Sandboxed SQL`), and proactive alerts (Ghost Subscriptions / Weekly Digest). Includes **Progressive Onboarding / Auto-Forward Settings** panel supporting **Gmail** and **Proton Mail** (noting Proton Free requires routing bank alerts to Gmail or manual/CSV fallback), with region presets (`Japan`: MUFG/PayPay Card/Rakuten/SMBC/Amazon JP/Wise, `Vietnam`, `Both`), 1-click copy filter string, unique `u_xxx@ingest.anflow.app` alias, and auto-surfaced **"Confirm Email Forwarding"** banner when the verification email arrives.
+   - **Landing / Auth Entry + 1-Click Recruiter Sandbox Mode:** Instant **"Launch Live Demo (No Sign-in)"** button + collapsible **"AI Engineering Showcase"** drawer inside Sandbox mode with live buttons for *Simulate Bank Template Drift*, *Simulate Prompt Injection*, and *Execution Trace & Cost Telemetry*.
+3. **Cloudflare Email Worker (`workers/cloudflare-email/`):**
+   - Clean TypeScript Cloudflare Email Worker (`wrangler.toml`, `src/index.ts`) that receives inbound emails to `*@ingest.anflow.app`, parses MIME safely, signs the payload with HMAC-SHA256, and POSTs to FastAPI `/api/v1/ingest/email-webhook` with retry-safe error handling.
+4. **Update `docker-compose.yml`:**
+   - Ensure a single `docker compose up --build` starts Postgres + Backend + Frontend cleanly in under 2 minutes with working Sandbox Mode out of the box.
+
+### Definition of Done (Must Verify Before Finishing)
+- `frontend` passes `npm run lint`, `npm run typecheck` (or `tsc --noEmit`), and `npm run build` with zero errors.
+- `workers/cloudflare-email` passes TypeScript typecheck and unit tests for HMAC signing & alias extraction.
+- Start the full stack locally and verify end-to-end (via automated Playwright/browser or integration verification) that:
+  - 1-Click Recruiter Sandbox boots with 90 days of JPY+VND data and accurate Safe-to-Spend.
+  - All 3 PWA screens work cleanly on both mobile viewport (390x844) and desktop viewport (1280x800).
+  - 1-tap HITL confirmation, Guilt-Free Reconciliation, AI Analyst query, Simulate Template Drift, and Simulate Prompt Injection all succeed with zero console/network errors.
+```
+
+**Checklist giữa Phiên 3 & Phiên 4 (20–30 phút):**
+- Mở PWA trên điện thoại (qua IP LAN của máy Mac) thử bấm giữ ghi âm 3 giây, thả 1 ảnh lịch sử PayPay/VCB thật, test nút Reconcile và Sandbox Demo!
+- `git add . && git commit -m "feat: 3-screen mobile-first PWA, recruiter sandbox showcase, and cloudflare email worker"`
+
+---
+
+## Phiên `/goal` #4 — 3-Layer Golden Eval Harness, Anonymizer CLI, CI/CD Gates & Portfolio README
+
+```text
+/goal
+Read `docs/ARCHITECTURE.md` and inspect the full `backend/`, `frontend/`, `workers/`, and `evals/` directories.
+
+Execute **Milestone 4: 3-Layer Evaluation Harness (Format-Preserving Real Anonymizer + Targeted Synthetic/Adversarial Suite + Online Telemetry), GitHub Actions CI/CD, and Production-Grade Portfolio README**.
+
+### Scope to Build (Strictly Milestone 4)
+1. **Layer 1 Tooling — Real-World Format-Preserving Anonymizer (`evals/tools/anonymize_eml.py`):**
+   - Build a CLI utility that reads real raw `.eml` files from gitignored `evals/datasets/raw_staging/`, preserves 100% of real bank HTML/DOM structure & encoding quirks, and applies format-preserving pseudonymization:
+     - Replaces real names/emails/phones/addresses with deterministic pseudonyms (`NGUYEN VAN TEST`, `TARO YAMADA`).
+     - Replaces account/card numbers while keeping format (`0000123456`, `****9999`).
+     - Jitters amounts (+/-17%) while preserving exact currency/comma/decimal formatting (`¥3,480`, `1,250,000 VND`).
+     - Shifts timestamps uniformly (`-45 days`) to preserve inter-transaction intervals for Entity Resolution.
+     - Runs an automated **Zero-PII Leak Assertion** (taking an optional `--sensitive-terms` file/list) that aborts if any sensitive token survives in the output.
+   - Supports generating scaffolded ground-truth JSON templates and splitting outputs into public `evals/datasets/real_anonymized/` vs. gitignored `evals/datasets/private_holdout/`.
+   - Include unit tests for `anonymize_eml.py` verifying format preservation and zero PII leakage.
+2. **Layer 1 Seed & Layer 2 Targeted Synthetic/Adversarial Datasets (`evals/datasets/`):**
+   - If the user has already dropped anonymized real fixtures into `evals/datasets/real_anonymized/` or `raw_staging/`, ingest and validate them; also seed clean realistic baseline fixtures prioritizing Japan (`MUFG`, `PayPay`, `PayPay Card`, `PASMO`, `Rakuten Card`, `SMBC`, `Amazon JP`, `Wise`, `Uber Eats`) and Vietnam (`Vietcombank`, `Techcombank`, `MB`, `Grab`, `Shopee`, `MoMo`, plus Shift-JIS CSV samples, OTP/security traps, and Gmail/Proton forwarding verification emails) so CI runs self-contained out of the box.
+   - Build `evals/datasets/synthetic_adversarial/`:
+     - `template_drift.json`: 15+ DOM-mutated HTML pairs testing Self-Healing degradation & re-synthesis.
+     - `multimodal_edge_cases.json`: 30+ batch history screenshot fixtures (PayPay/Suica/VCB/MoMo), receipt fixtures, VN/JP/EN code-switched voice transcripts, and multi-currency quick-text.
+     - `entity_resolution.json`: 40+ pairs covering Receipt+Card merges, Wise JPY->VND FX transfers, card repayments, refunds, and tricky negative near-duplicates.
+     - `agent_sql_and_security.json`: 50+ multi-currency financial Q&A pairs + **20+ Indirect Prompt Injection** payloads hidden inside emails/merchants + cross-tenant RLS breakout attempts.
+3. **Layer 3 — Online Production Eval Telemetry (`backend/app/api/metrics.py`):**
+   - Add zero-PII aggregate telemetry endpoint (`GET /api/v1/metrics/eval-summary`) reporting: Implicit User Correction Rate (edits vs. auto-accepted), Real Template Hit Rate & P50/P95 ingestion latency, Day-1 vs. Day-30 Active-Learning accuracy curve, and opt-in redacted parse-error report counter.
+4. **Evaluation Engine & Metrics (`evals/metrics/` & `evals/run_evals.py`):**
+   - Programmatic deterministic assertions (Field F1, Template Hit Rate, P50/P95 Latency, Cost per 1k transactions, Dedup Precision/Recall & False-Merge Rate, Active-Learning lift, 0% Arithmetic Error Rate, 100% RLS isolation & Injection block rate) + optional LLM-as-a-Judge rubric (`--mode offline|live`, `--include-private-holdout`).
+   - CLI runner (`python -m evals.run_evals --mode offline` for deterministic CI at $0, and `--mode live` for real Gemini/Langfuse benchmarks) outputting `evals/reports/latest.md` and exiting non-zero on regression failure.
+5. **GitHub Actions CI/CD (`.github/workflows/`):**
+   - `ci.yml`: Runs backend Ruff, mypy, pytest (with Postgres `pgvector` service container including RLS tests and `anonymize_eml.py` tests), frontend lint/typecheck/build, and Cloudflare Worker typecheck on every push/PR.
+   - `evals.yml`: Runs the offline regression eval suite on every PR (plus manual `workflow_dispatch` with `--mode live`) and uploads `evals/reports/latest.md`.
+6. **Production-Grade Portfolio `README.md` (English):**
+   - Hero summary + live demo / sandbox instructions + 2-minute `docker compose up` quickstart.
+   - Clean Mermaid System Architecture diagram.
+   - **Engineering Trade-Off Analysis:** Why Email Auto-Forwarding + Batch Screenshots over Plaid; why Declarative JSON Templates over `eval()` Python; why Hybrid Typed Tools + RLS-Sandboxed SQL over pure Text-to-SQL; why Cash-Flow Ledger + Guilt-Free Reconciliation over strict Double-Entry/YNAB.
+   - **3-Layer Evaluation Strategy & Real Benchmark Table:** Populated ONLY with actual measured results from `evals/run_evals.py` (never fabricate unmeasured production numbers; clearly distinguish measured CI/Holdout benchmarks from the upcoming 31-user beta telemetry table).
+   - **Security & Privacy Architecture** (Local PII Scrubber, Zero Raw-Email Retention, Indirect Prompt Injection defense, PostgreSQL RLS).
+   - **Honest Failure Analysis & Lessons Learned** section documenting concrete edge cases encountered and how the architecture handles them.
+
+### Definition of Done (Must Verify Before Finishing)
+- Run `python -m evals.run_evals --mode offline` and verify all datasets load, pass regression thresholds, and generate `evals/reports/latest.md`.
+- Verify `evals/tools/anonymize_eml.py` tests pass 100% including zero-PII leak assertion.
+- Run full backend (`ruff`, `mypy`, `pytest`) and frontend (`lint`, `typecheck`, `build`) checks matching `.github/workflows/ci.yml` — all 100% green.
+- Verify `README.md` contains zero fabricated metrics and accurate instructions matching the actual repo files and commands.
+```
+
+**Bước sau Phiên 4 — Deploy & Onboard 31 Bạn bè (Nhật + VN):**
+1. Chạy `python -m evals.run_evals --mode live` với Gemini API Key thật để ghi số liệu benchmark LLM thực tế vào `README.md`.
+2. Mua domain riêng (~$10–$12/năm) → deploy Cloudflare Email Worker, Neon/Supabase, Railway (FastAPI), Vercel (PWA).
+3. Dogfood 1–2 tuần trên chính bạn → mời 5–10 bạn thân (Nhật + VN) → mở lên 30 bạn bè → cập nhật số liệu vận hành thực tế (retention, template hit rate, chi phí thực tế/user) vào `README.md` & CV!

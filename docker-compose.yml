@@ -1,0 +1,57 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: anflow-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-anflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-anflow_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-anflow}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - anflow_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-anflow} -d ${POSTGRES_DB:-anflow}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: anflow-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_ADMIN_URL: postgresql+asyncpg://${POSTGRES_USER:-anflow}:${POSTGRES_PASSWORD:-anflow_dev_password}@postgres:5432/${POSTGRES_DB:-anflow}
+      DATABASE_APP_URL: postgresql+asyncpg://anflow_app:anflow_app_dev@postgres:5432/${POSTGRES_DB:-anflow}
+      DATABASE_READONLY_URL: postgresql+asyncpg://readonly_agent:readonly_agent_dev@postgres:5432/${POSTGRES_DB:-anflow}
+      WEBHOOK_HMAC_SECRET: ${WEBHOOK_HMAC_SECRET:-dev-change-me-hmac-secret-32chars-min}
+      INGEST_EMAIL_DOMAIN: ${INGEST_EMAIL_DOMAIN:-ingest.anflow.app}
+      LLM_MODE: ${LLM_MODE:-mock}
+      LLM_TIER1_MODEL: ${LLM_TIER1_MODEL:-gemini/gemini-2.5-flash}
+      LLM_TIER2_MODEL: ${LLM_TIER2_MODEL:-gemini/gemini-2.5-pro}
+      LLM_FALLBACK_TIER1_MODEL: ${LLM_FALLBACK_TIER1_MODEL:-openai/gpt-4o-mini}
+      LLM_FALLBACK_TIER2_MODEL: ${LLM_FALLBACK_TIER2_MODEL:-openai/gpt-4o}
+      LLM_EMBEDDING_MODEL: ${LLM_EMBEDDING_MODEL:-gemini/gemini-embedding-001}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OLLAMA_API_BASE: ${OLLAMA_API_BASE:-}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
+      TEMPLATE_SHADOW_REQUIRED_PASSES: ${TEMPLATE_SHADOW_REQUIRED_PASSES:-2}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    command: >
+      sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+volumes:
+  anflow_pgdata:
