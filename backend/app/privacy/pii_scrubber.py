@@ -110,18 +110,31 @@ _JP_PREFECTURES = (
     "鳥取県|島根県|岡山県|広島県|山口県|徳島県|香川県|愛媛県|高知県|福岡県|"
     "佐賀県|長崎県|熊本県|大分県|宮崎県|鹿児島県|沖縄県"
 )
-_JP_ADDRESS_RE = re.compile(
-    rf"(?:〒\s*\d{{3}}[-ー]\d{{4}}\s*)?"
-    rf"(?:{_JP_PREFECTURES})"
-    rf"[^\n\r<>]{{2,60}}?(?:\d+[-ー丁目番号\s]*\d+(?:[-ー番号\s]*\d+)?[^\n\r<>]{{0,24}})"
+# Protect public utility / civic机构 names (e.g. 東京都水道局, 大阪府企業庁, 神奈川県下水道局)
+_JP_UTILITY_GUARD = (
+    r"(?!水道局|下水道|電力|ガス|税|庁|企業庁|銀行|信用金庫|郵便局|警察|消防|年金|健康保険)"
 )
-_JP_POSTAL_ONLY_RE = re.compile(r"〒\s*\d{3}[-ー]\d{4}")
+_JP_ADDRESS_RE = re.compile(
+    rf"(?:〒\s*\d{{3}}[-ー－]\d{{4}}\s*)?"
+    rf"(?:{_JP_PREFECTURES})"
+    rf"\s?{_JP_UTILITY_GUARD}"
+    rf"[^\n\r<>,\t|\" ]{{1,14}}[市区町村郡]"
+    rf"\s?{_JP_UTILITY_GUARD}"
+    rf"[^\n\r<>,\t|\"]{{0,30}}?"
+    rf"(?:[0-9０-９]+[-ー－−][0-9０-９]+(?:[-ー－−][0-9０-９]+)?|"
+    rf"[0-9０-９]+丁目(?:[0-9０-９]+番(?:[0-9０-９]+号)?)?)"
+    rf"(?:[^\n\r<>,\t|\"]{{0,20}})?"
+)
+_JP_POSTAL_ONLY_RE = re.compile(r"〒\s*\d{3}[-ー－]\d{4}")
 
-# Vietnamese unlabeled street + ward/district/city address
+# Vietnamese unlabeled street + ward/district/city address (protects utility bureaus)
 _VN_ADDRESS_RE = re.compile(
-    r"(?:số\s+)?\d{1,4}[A-Za-z]?(?:/\d{1,4})?\s+[^\n\r,]{2,40},\s*"
-    r"(?:P\.|Phường|Xã|Thị\s+trấn)[^\n\r,]{2,40},\s*"
-    r"(?:Q\.|Quận|Huyện|TP\.|Thành\s+phố)[^\n\r]{2,60}",
+    r"(?:số\s+|so\s+)?\d{1,4}[A-Za-z]?(?:/\d{1,4})?\s+"
+    r"(?!cấp\s+nước|cap\s+nuoc|điện\s+lực|dien\s+luc|ngân\s+hàng|ngan\s+hang)"
+    r"[^\n\r,\t|\"]{2,40},\s*"
+    r"(?:(?:P\.|Phường|Phuong|Xã|Xa|Thị\s+trấn|Thi\s+tran)\s*[^\n\r,\t|\"]{1,40},\s*)?"
+    r"(?:Q\.|Quận|Quan|Huyện|Huyen|Thị\s+xã|Thi\s+xa|TP\.|Thành\s+phố|Thanh\s+pho)"
+    r"[^\n\r\t|\"]{1,60}",
     re.IGNORECASE,
 )
 
@@ -134,6 +147,23 @@ _US_ADDRESS_RE = re.compile(
     r",\s*[A-Za-z\s]{2,30},\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\b",
     re.IGNORECASE,
 )
+
+# Public utility / civic bureau names that must NEVER be stripped as personal addresses
+_PUBLIC_UTILITY_ENTITY_RE = re.compile(
+    r"(?:水道局|下水道|電力|ガス|主税局|税務署|企業庁|県庁|都庁|府庁|市役所|区役所|"
+    r"cấp\s+nước|cap\s+nuoc|điện\s+lực|dien\s+luc|thoát\s+nước|\bevn\b|sawaco)",
+    re.IGNORECASE,
+)
+
+_PURE_DATE_CELL_RE = re.compile(
+    r"^\s*(?:\d{4}[-/年.]\d{1,2}[-/月.]\d{1,2}日?|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})"
+    r"(?:[T\s]+\d{1,2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?\s*$"
+)
+_PURE_AMOUNT_CELL_RE = re.compile(
+    r"^\s*[+-]?(?:[¥￥₫$€£]\s*)?\d{1,3}(?:[,.]\d{3})*(?:\.\d+)?(?:\s*(?:円|yen|jpy|vnd|vnđ|đ|₫|usd|eur|gbp))?\s*$",
+    re.IGNORECASE,
+)
+_PURE_ISO_CURRENCY_CELL_RE = re.compile(r"^\s*(?:[A-Z]{3}|-|—|–|N/A)\s*$")
 
 
 def scrub_text_pii(text: str) -> PiiScrubResult:
@@ -218,8 +248,11 @@ def scrub_text_pii(text: str) -> PiiScrubResult:
     # 7. Unlabeled JP / VN / US addresses
     for addr_re in (_JP_ADDRESS_RE, _VN_ADDRESS_RE, _US_ADDRESS_RE, _JP_POSTAL_ONLY_RE):
 
-        def _replace_addr(_match: re.Match[str]) -> str:
+        def _replace_addr(match: re.Match[str]) -> str:
             nonlocal redactions
+            matched_text = match.group(0)
+            if _PUBLIC_UTILITY_ENTITY_RE.search(matched_text) and "〒" not in matched_text:
+                return matched_text
             redactions += 1
             types.add("address")
             return "[ADDRESS]"
@@ -243,6 +276,90 @@ def scrub_text_pii(text: str) -> PiiScrubResult:
         redaction_types=sorted(types),
         card_last4_tokens=card_tokens,
     )
+
+
+def scrub_tabular_cell(value: str, *, column_role: str = "generic") -> PiiScrubResult:
+    """Scrub PII in a single tabular cell in isolation according to its semantic column role.
+
+    - Never crosses cell boundaries (commas, quotes, tabs).
+    - Skips address/phone regexes on pure Date / Amount / ISO Currency cells.
+    - Preserves merchant brand prefix before ` - ` when the branch suffix contains an address.
+    - Protects Japanese and Vietnamese public utility / civic entity names.
+    """
+    if not value or not value.strip():
+        return PiiScrubResult(sanitized_text=value)
+
+    role = (column_role or "generic").strip().lower()
+
+    # Pure structural columns (dates, amounts, currency codes) never contain personal addresses
+    if role in ("date", "amount", "currency"):
+        return PiiScrubResult(sanitized_text=value)
+
+    if _PURE_DATE_CELL_RE.match(value) or _PURE_ISO_CURRENCY_CELL_RE.match(value):
+        return PiiScrubResult(sanitized_text=value)
+
+    # Transaction IDs (10-24 digit bank references) must not be mangled as phones or addresses,
+    # though emails or valid Luhn card numbers are still defensively redacted.
+    if role == "id":
+        redactions = 0
+        types: set[str] = set()
+        card_tokens: list[str] = []
+        out = value
+
+        def _rep_email(_m: re.Match[str]) -> str:
+            nonlocal redactions
+            redactions += 1
+            types.add("email")
+            return "[EMAIL]"
+
+        out = _EMAIL_RE.sub(_rep_email, out)
+
+        def _rep_card(m: re.Match[str]) -> str:
+            nonlocal redactions
+            raw = m.group(0)
+            digits = re.sub(r"\D", "", raw)
+            if _passes_luhn(digits):
+                token = f"[CARD_{digits[-4:]}]"
+                redactions += 1
+                types.add("card_number")
+                if token not in card_tokens:
+                    card_tokens.append(token)
+                return token
+            return raw
+
+        out = _FULL_CARD_RE.sub(_rep_card, out)
+        return PiiScrubResult(
+            sanitized_text=out,
+            redactions_count=redactions,
+            redaction_types=sorted(types),
+            card_last4_tokens=card_tokens,
+        )
+
+    # Generic pure formatted money amount (with currency symbol/comma separators)
+    if role == "generic" and _PURE_AMOUNT_CELL_RE.match(value):
+        digits_only = re.sub(r"\D", "", value)
+        if not _passes_luhn(digits_only):
+            return PiiScrubResult(sanitized_text=value)
+
+    # Merchant cells formatted as "<Brand> - <Branch / Address>": scrub each side independently
+    # so a branch address in the suffix NEVER eats into the brand name!
+    if role == "merchant" and " - " in value:
+        brand_part, sep, branch_part = value.partition(" - ")
+        res_brand = scrub_text_pii(brand_part)
+        res_branch = scrub_text_pii(branch_part)
+        merged_types = sorted(set(res_brand.redaction_types) | set(res_branch.redaction_types))
+        merged_cards = list(res_brand.card_last4_tokens)
+        for tok in res_branch.card_last4_tokens:
+            if tok not in merged_cards:
+                merged_cards.append(tok)
+        return PiiScrubResult(
+            sanitized_text=f"{res_brand.sanitized_text}{sep}{res_branch.sanitized_text}",
+            redactions_count=res_brand.redactions_count + res_branch.redactions_count,
+            redaction_types=merged_types,
+            card_last4_tokens=merged_cards,
+        )
+
+    return scrub_text_pii(value)
 
 
 def scrub_html_pii(raw_html: str) -> PiiScrubResult:

@@ -441,11 +441,14 @@ class LLMGateway:
 
     @staticmethod
     def build_image_block(image_bytes: bytes, mime_type: str = "image/png") -> dict[str, Any]:
-        """Encode image bytes as a LiteLLM multimodal image block."""
-        encoded = base64.b64encode(image_bytes).decode("ascii")
+        """Encode image bytes as a LiteLLM multimodal image block using true magic-byte MIME."""
+        from app.ingestion.media_utils import normalize_image_for_vision
+
+        norm_bytes, true_mime = normalize_image_for_vision(image_bytes, declared_mime=mime_type)
+        encoded = base64.b64encode(norm_bytes).decode("ascii")
         return {
             "type": "image_url",
-            "image_url": {"url": f"data:{mime_type};base64,{encoded}"},
+            "image_url": {"url": f"data:{true_mime};base64,{encoded}"},
         }
 
     @staticmethod

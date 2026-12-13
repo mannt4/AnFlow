@@ -29,7 +29,7 @@ from app.intelligence.resolution import EntityResolutionEngine, ResolutionCandid
 from app.ledger.fx_service import FxQuote, FxService, quantize_money
 from app.ledger.reconciliation import GuiltFreeReconciler, ReconciliationResult
 from app.ledger.safe_to_spend import SafeToSpendCalculator, SafeToSpendResult
-from app.ledger.service import LedgerService, SpendingBreakdownResult
+from app.ledger.service import LedgerService, SpendingBreakdownResult, user_today
 from app.llm.gateway import LLMGateway, get_llm_gateway
 from app.workers.proactive import (
     ProactiveAlertSummary,
@@ -45,11 +45,15 @@ router = APIRouter(prefix="/api/v1", tags=["ledger"])
 # ---------------------------------------------------------------------------
 
 
+AccountUsageMode = Literal["daily", "occasional_trip", "savings_investment"]
+
+
 class AccountCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     institution: str | None = Field(default=None, max_length=120)
     currency: str = Field(min_length=3, max_length=3)
     account_type: Literal["bank", "credit_card", "e_wallet", "cash"]
+    usage_mode: AccountUsageMode = "daily"
     last4_masked: str | None = Field(default=None, max_length=16)
     current_balance: Decimal = Field(default=Decimal("0"))
 
@@ -57,6 +61,7 @@ class AccountCreateRequest(BaseModel):
 class AccountUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     institution: str | None = Field(default=None, max_length=120)
+    usage_mode: AccountUsageMode | None = None
     last4_masked: str | None = Field(default=None, max_length=16)
     current_balance: Decimal | None = None
 
@@ -67,6 +72,7 @@ class AccountResponse(BaseModel):
     institution: str | None = None
     currency: str
     account_type: str
+    usage_mode: AccountUsageMode = "daily"
     last4_masked: str | None = None
     current_balance: Decimal
     last_reconciled_at: datetime | None = None
@@ -171,6 +177,12 @@ class ObligationResponse(BaseModel):
     created_at: datetime
 
 
+def _normalize_usage_mode(raw: str | None) -> AccountUsageMode:
+    if raw in ("daily", "occasional_trip", "savings_investment"):
+        return raw  # type: ignore[return-value]
+    return "daily"
+
+
 def _account_to_resp(a: Account) -> AccountResponse:
     return AccountResponse(
         id=a.id,
@@ -178,6 +190,7 @@ def _account_to_resp(a: Account) -> AccountResponse:
         institution=a.institution,
         currency=a.currency,
         account_type=a.account_type,
+        usage_mode=_normalize_usage_mode(getattr(a, "usage_mode", "daily")),
         last4_masked=a.last4_masked,
         current_balance=a.current_balance,
         last_reconciled_at=a.last_reconciled_at,
@@ -256,6 +269,7 @@ async def create_account(
             institution=payload.institution,
             currency=payload.currency.upper(),
             account_type=payload.account_type,
+            usage_mode=payload.usage_mode,
             last4_masked=payload.last4_masked,
             current_balance=quantize_money(payload.current_balance),
         )
@@ -296,6 +310,8 @@ async def update_account(
             acct.name = payload.name
         if payload.institution is not None:
             acct.institution = payload.institution
+        if payload.usage_mode is not None:
+            acct.usage_mode = payload.usage_mode
         if payload.last4_masked is not None:
             acct.last4_masked = payload.last4_masked
         if payload.current_balance is not None:
@@ -497,6 +513,8 @@ async def create_transaction(
             )
             cat_id = cls.category_id
             cat_slug = cls.category_slug
+            if cls.override_tx_type is not None:
+                eff_type = cls.override_tx_type
             tx_status = res.override_status or cls.status
             conf = cls.confidence
 
@@ -681,15 +699,21 @@ async def get_spending_breakdown(
     end_date: date | None = None,
     group_by: Literal["category", "merchant", "currency", "day"] = "category",
     currency_mode: Literal["base", "original"] = "base",
+    include_trip_accounts: bool = False,
     user_id: uuid.UUID = Depends(get_current_user_id),  # noqa: B008
     settings: Settings = Depends(get_settings),  # noqa: B008
     db: DatabaseManager = Depends(get_db_manager),  # noqa: B008
 ) -> SpendingBreakdownResult:
-    today = datetime.now(UTC).date()
-    eff_end = end_date or today
-    eff_start = start_date or date(eff_end.year, eff_end.month, 1)
     ledger = LedgerService(fx_service=FxService(settings=settings))
     async with db.readonly_tenant_session(user_id) as session:
+        user_row = (
+            await session.execute(select(User).where(User.id == user_id))
+        ).scalar_one_or_none()
+        if user_row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        today = user_today(user_row.timezone)
+        eff_end = end_date or today
+        eff_start = start_date or date(eff_end.year, eff_end.month, 1)
         return await ledger.get_spending_breakdown(
             session,
             user_id=user_id,
@@ -697,6 +721,7 @@ async def get_spending_breakdown(
             end_date=eff_end,
             group_by=group_by,
             currency_mode=currency_mode,
+            include_trip_accounts=include_trip_accounts,
         )
 
 

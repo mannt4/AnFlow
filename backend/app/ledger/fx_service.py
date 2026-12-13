@@ -21,7 +21,15 @@ logger = logging.getLogger(__name__)
 MONEY_QUANT = Decimal("0.0001")
 RATE_QUANT = Decimal("0.00000001")
 
-FxSource = Literal["identity", "db_direct", "db_inverse", "db_cross", "provider", "fallback"]
+FxSource = Literal[
+    "identity",
+    "db_direct",
+    "db_inverse",
+    "db_cross",
+    "provider",
+    "fallback",
+    "unverified",
+]
 
 # Offline deterministic fallback rates relative to 1 USD (used only if DB & network unavailable).
 # Chosen to provide clean, realistic JPY/VND cross rates (1 JPY = 168.0 VND; 1 USD = 150 JPY).
@@ -37,6 +45,8 @@ DEFAULT_USD_FALLBACK_RATES: dict[str, Decimal] = {
     "CAD": Decimal("1.36000000"),
     "THB": Decimal("34.50000000"),
     "TWD": Decimal("32.00000000"),
+    "CNY": Decimal("7.25000000"),
+    "HKD": Decimal("7.80000000"),
 }
 
 _CROSS_PIVOTS: tuple[str, ...] = ("USD", "JPY", "VND", "EUR")
@@ -50,6 +60,7 @@ class FxQuote(BaseModel):
     rate: Decimal
     rate_date: date
     source: FxSource
+    fx_unverified: bool = False
 
 
 class FxProviderProtocol(Protocol):
@@ -99,8 +110,11 @@ def quantize_rate(rate: Decimal) -> Decimal:
     return rate.quantize(RATE_QUANT, rounding=ROUND_HALF_UP)
 
 
-def fallback_cross_rate(from_currency: str, to_currency: str) -> Decimal:
-    """Compute exact Decimal cross-rate from offline reference table (1 `from` = ? `to`)."""
+def fallback_cross_rate(from_currency: str, to_currency: str) -> Decimal | None:
+    """Compute exact Decimal cross-rate from offline reference table (1 `from` = ? `to`).
+
+    Returns `None` when either currency is unknown — NEVER silently fabricates a `1.0` rate.
+    """
     src = from_currency.upper().strip()
     dst = to_currency.upper().strip()
     if src == dst:
@@ -108,7 +122,7 @@ def fallback_cross_rate(from_currency: str, to_currency: str) -> Decimal:
     src_per_usd = DEFAULT_USD_FALLBACK_RATES.get(src)
     dst_per_usd = DEFAULT_USD_FALLBACK_RATES.get(dst)
     if src_per_usd is None or dst_per_usd is None:
-        return Decimal("1.00000000")
+        return None
     return quantize_rate(dst_per_usd / src_per_usd)
 
 
@@ -262,12 +276,29 @@ class FxService:
                 )
 
         # 5. Deterministic cached fallback table (exact Decimal cross-rate)
+        fb_rate = fallback_cross_rate(src, dst)
+        if fb_rate is not None:
+            return FxQuote(
+                from_currency=src,
+                to_currency=dst,
+                rate=fb_rate,
+                rate_date=as_of_date,
+                source="fallback",
+                fx_unverified=False,
+            )
+
+        logger.warning(
+            "Unverified FX rate for %s->%s: neither DB, provider, nor fallback table has rate",
+            src,
+            dst,
+        )
         return FxQuote(
             from_currency=src,
             to_currency=dst,
-            rate=fallback_cross_rate(src, dst),
+            rate=Decimal("0.00000000"),
             rate_date=as_of_date,
-            source="fallback",
+            source="unverified",
+            fx_unverified=True,
         )
 
     async def convert_amount(
@@ -320,6 +351,9 @@ class FxService:
             if q_ccy == base:
                 continue
             rate_val = fetched.get(q_ccy) or fallback_cross_rate(base, q_ccy)
+            if rate_val is None:
+                logger.warning("Skipping sync for unknown currency pair %s->%s", base, q_ccy)
+                continue
             await self.upsert_rate(
                 session,
                 rate_date=target_date,

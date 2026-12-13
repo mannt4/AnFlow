@@ -1,0 +1,9 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>
+<table>
+  <tr><td colspan="5">SAO KE TAI KHOAN VIETCOMBANK - KHACH HANG: TRAN THI BINH</td></tr>
+  <tr><td colspan="5">So tai khoan: 0071001234567 - Loai tien: VND</td></tr>
+  <tr><th>Ngày GD</th><th>Diễn giải</th><th>Phát sinh nợ</th><th>Phát sinh có</th><th>Số dư</th></tr>
+  <tr><td>10/10/2026</td><td>WINMART Q7 GROCERIES</td><td>215,000</td><td></td><td>8,500,000</td></tr>
+  <tr><td>11/10/2026</td><td>GRABCAR SAIGON</td><td>68,000</td><td></td><td>8,432,000</td></tr>
+  <tr><td>Tổng cộng</td><td></td><td>283,000</td><td>0</td><td>8,432,000</td></tr>
+</table></body></html>

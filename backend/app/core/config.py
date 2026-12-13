@@ -82,10 +82,21 @@ class Settings(BaseSettings):
     google_oauth_client_id: str | None = None
     allow_dev_header_auth: bool = True
 
+    # Guest onboarding & AI profiler abuse guards (bypassed in APP_ENV=test unless overridden)
+    guest_rate_limit_per_hour: int = Field(default=10, ge=1, le=1000)
+    onboarding_analyze_rate_limit_per_guest: int = Field(default=5, ge=1, le=100)
+    rate_limit_enabled: bool | None = None
+
     # Observability (Langfuse — gracefully no-ops when unset)
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None
     langfuse_host: str = "https://cloud.langfuse.com"
+
+    @property
+    def effective_rate_limit_enabled(self) -> bool:
+        if self.rate_limit_enabled is not None:
+            return self.rate_limit_enabled
+        return self.app_env != "test"
 
     @property
     def langfuse_enabled(self) -> bool:

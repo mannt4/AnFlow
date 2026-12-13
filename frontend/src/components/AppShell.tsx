@@ -93,6 +93,9 @@ export function AppShell() {
   );
   const [autoExpandAutoForward, setAutoExpandAutoForward] = useState(false);
 
+  // Track post-onboarding capture completion for unified 3-step checklist
+  const [hasPostOnboardingCapture, setHasPostOnboardingCapture] = useState(false);
+
   // Toast queue
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -164,24 +167,42 @@ export function AppShell() {
     return { txCount: txRes.filter((t) => t.status !== "merged_duplicate").length, hitlCount: hitlRes.length };
   }, []);
 
-  // Restore saved session if still valid
+  // Restore saved session if still valid:
+  // - Sandbox sessions live ephemerally in sessionStorage
+  // - Real & guest PWA sessions persist in localStorage so reopening lands straight on Flow
   useEffect(() => {
     const restore = async () => {
       try {
-        const savedToken = window.sessionStorage.getItem(STORAGE_TOKEN_KEY);
-        const savedMode = window.sessionStorage.getItem(STORAGE_MODE_KEY);
+        const sessionToken = window.sessionStorage.getItem(STORAGE_TOKEN_KEY);
+        const sessionMode = window.sessionStorage.getItem(STORAGE_MODE_KEY);
+        const localToken = window.localStorage.getItem(STORAGE_TOKEN_KEY);
+        const localMode = window.localStorage.getItem(STORAGE_MODE_KEY);
+
+        const savedToken = sessionToken || localToken;
+        const savedMode = sessionToken ? sessionMode : localMode;
+        const fromSession = Boolean(sessionToken);
+
         if (!savedToken) {
           setBootstrapping(false);
           return;
         }
         const profile = await getMe(savedToken);
         setToken(savedToken);
-        setMode(savedMode === "user" ? "user" : "sandbox");
+        setMode(savedMode === "sandbox" ? "sandbox" : "user");
         setUser(profile);
+        setHasPostOnboardingCapture(
+          window.localStorage.getItem(`anflow_post_onboarding_capture_${profile.id}`) === "1"
+        );
         await refreshWorkspace(savedToken);
+        if (!fromSession && savedMode === "sandbox") {
+          window.localStorage.removeItem(STORAGE_TOKEN_KEY);
+          window.localStorage.removeItem(STORAGE_MODE_KEY);
+        }
       } catch {
         window.sessionStorage.removeItem(STORAGE_TOKEN_KEY);
         window.sessionStorage.removeItem(STORAGE_MODE_KEY);
+        window.localStorage.removeItem(STORAGE_TOKEN_KEY);
+        window.localStorage.removeItem(STORAGE_MODE_KEY);
       } finally {
         setBootstrapping(false);
       }
@@ -189,14 +210,28 @@ export function AppShell() {
     void restore();
   }, [refreshWorkspace]);
 
+  const persistAuthSession = useCallback((accessToken: string, authMode: "user" | "sandbox") => {
+    if (authMode === "sandbox") {
+      window.sessionStorage.setItem(STORAGE_TOKEN_KEY, accessToken);
+      window.sessionStorage.setItem(STORAGE_MODE_KEY, "sandbox");
+    } else {
+      window.sessionStorage.removeItem(STORAGE_TOKEN_KEY);
+      window.sessionStorage.removeItem(STORAGE_MODE_KEY);
+      window.localStorage.setItem(STORAGE_TOKEN_KEY, accessToken);
+      window.localStorage.setItem(STORAGE_MODE_KEY, "user");
+    }
+  }, []);
+
   const handleAuthenticated = async (
     auth: AuthTokenResponse | SandboxStartResponse
   ) => {
-    window.sessionStorage.setItem(STORAGE_TOKEN_KEY, auth.access_token);
-    window.sessionStorage.setItem(STORAGE_MODE_KEY, auth.mode);
+    persistAuthSession(auth.access_token, auth.mode);
     setToken(auth.access_token);
     setMode(auth.mode);
     setUser(auth.user);
+    setHasPostOnboardingCapture(
+      window.localStorage.getItem(`anflow_post_onboarding_capture_${auth.user.id}`) === "1"
+    );
     setActiveTab("flow");
     const counts = await refreshWorkspace(auth.access_token);
     if ("seeded" in auth) {
@@ -213,6 +248,8 @@ export function AppShell() {
   const handleSignOut = () => {
     window.sessionStorage.removeItem(STORAGE_TOKEN_KEY);
     window.sessionStorage.removeItem(STORAGE_MODE_KEY);
+    window.localStorage.removeItem(STORAGE_TOKEN_KEY);
+    window.localStorage.removeItem(STORAGE_MODE_KEY);
     setToken(null);
     setUser(null);
     setSafeToSpend(null);
@@ -220,6 +257,7 @@ export function AppShell() {
     setAccounts([]);
     setPendingHitl([]);
     setAlerts([]);
+    setHasPostOnboardingCapture(false);
     setQuickCaptureOpen(false);
     setVoiceOpen(false);
     setReconcileOpen(false);
@@ -248,9 +286,24 @@ export function AppShell() {
         nextTarget = String(convertedTarget);
       }
 
+      const currentIncome = toNumeric(
+        String(user.settings_json?.monthly_income ?? "0")
+      );
+      let nextIncome: string | undefined;
+      if (currentIncome > 0) {
+        const convertedIncome =
+          currentCcy === "JPY" && nextCcy === "VND"
+            ? Math.round(currentIncome * jpyToVndRate)
+            : currentCcy === "VND" && nextCcy === "JPY"
+              ? Math.round(currentIncome / jpyToVndRate)
+              : currentIncome;
+        nextIncome = String(convertedIncome);
+      }
+
       const updated = await updateMe(token, {
         base_currency: nextCcy,
         monthly_savings_target: nextTarget,
+        monthly_income: nextIncome,
       });
       setUser(updated);
       const sts = await getSafeToSpend(token);
@@ -300,6 +353,10 @@ export function AppShell() {
 
   const handleIngestSuccess = async (res: IngestResult, label: string) => {
     if (!token) return;
+    if (user && res.transactions_created > 0) {
+      window.localStorage.setItem(`anflow_post_onboarding_capture_${user.id}`, "1");
+      setHasPostOnboardingCapture(true);
+    }
     await refreshWorkspace(token);
     pushToast(
       pick(
@@ -351,28 +408,24 @@ export function AppShell() {
     setQuickCaptureOpen(true);
   };
 
-  const handleOnboardingCompleted = (
-    res: OnboardingResponse,
-    nextAction: "screenshot" | "voice" | "skip"
-  ) => {
+  const handleOnboardingCompleted = async (res: OnboardingResponse) => {
+    const activeToken = res.access_token || token;
+    if (res.access_token) {
+      persistAuthSession(res.access_token, "user");
+      setToken(res.access_token);
+    }
     setUser(res.user);
     setAccounts(res.accounts);
     setSafeToSpend(res.safe_to_spend);
-    if (nextAction === "screenshot") {
-      handleOpenQuickCapture("screenshot");
+    if (activeToken) {
+      await refreshWorkspace(activeToken);
+    }
+    const imported = res.imported_transactions_count ?? 0;
+    if (imported > 0) {
       pushToast(
         pick(
-          `Thiết lập xong · Đã sẵn sàng theo ${res.user.base_currency}`,
-          `Setup complete · Ready in ${res.user.base_currency}`
-        ),
-        "safe"
-      );
-    } else if (nextAction === "voice") {
-      setVoiceOpen(true);
-      pushToast(
-        pick(
-          `Thiết lập xong · Đã sẵn sàng theo ${res.user.base_currency}`,
-          `Setup complete · Ready in ${res.user.base_currency}`
+          `Thiết lập xong · Đã nhập ${imported} giao dịch lịch sử`,
+          `Setup complete · Imported ${imported} past transactions`
         ),
         "safe"
       );
@@ -385,6 +438,30 @@ export function AppShell() {
         "safe"
       );
     }
+  };
+
+  const handleSwitchExistingAccount = async (
+    auth: AuthTokenResponse,
+    importedCount: number
+  ) => {
+    persistAuthSession(auth.access_token, "user");
+    setToken(auth.access_token);
+    setMode("user");
+    setUser(auth.user);
+    setHasPostOnboardingCapture(
+      window.localStorage.getItem(`anflow_post_onboarding_capture_${auth.user.id}`) === "1"
+    );
+    setActiveTab("flow");
+    await refreshWorkspace(auth.access_token);
+    pushToast(
+      importedCount > 0
+        ? pick(
+            `Chào mừng trở lại · Đã nhập thêm +${importedCount} giao dịch`,
+            `Welcome back · Imported +${importedCount} transactions`
+          )
+        : pick("Chào mừng bạn trở lại AnFlow!", "Welcome back to AnFlow!"),
+      "safe"
+    );
   };
 
   const handleAccountCreated = async (acct: AccountItem) => {
@@ -555,7 +632,11 @@ export function AppShell() {
             alerts={alerts}
             baseCurrency={baseCurrency}
             jpyToVndRate={jpyToVndRate}
-            onOnboardingCompleted={handleOnboardingCompleted}
+            hasPostOnboardingCapture={hasPostOnboardingCapture}
+            onOnboardingCompleted={(res) => void handleOnboardingCompleted(res)}
+            onSwitchExistingAccount={(auth, imported) =>
+              void handleSwitchExistingAccount(auth, imported)
+            }
             onOpenReconcile={() => setReconcileOpen(true)}
             onOpenQuickCapture={handleOpenQuickCapture}
             onOpenVoiceSheet={() => setVoiceOpen(true)}
@@ -597,6 +678,13 @@ export function AppShell() {
             autoExpandAutoForward={autoExpandAutoForward}
             onAutoForwardConsumed={() => setAutoExpandAutoForward(false)}
             onUserUpdated={(updated) => setUser(updated)}
+            onWorkspaceMutated={async () => {
+              const [profile] = await Promise.all([
+                getMe(token),
+                refreshWorkspace(token),
+              ]);
+              setUser(profile);
+            }}
             onToast={pushToast}
           />
         )}

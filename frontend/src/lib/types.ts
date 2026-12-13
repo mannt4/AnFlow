@@ -45,12 +45,17 @@ export interface SandboxStartResponse extends AuthTokenResponse {
   seeded: SandboxSeedSummary;
 }
 
+export type AccountUsageMode = "daily" | "occasional_trip" | "savings_investment";
+export type LivingContext = "jp" | "jp_vn_bridge" | "vn";
+export type TransitIcMode = "topup_as_transport" | "itemized";
+
 export interface AccountItem {
   id: string;
   name: string;
   institution: string | null;
   currency: string;
   account_type: "bank" | "credit_card" | "e_wallet" | "cash" | string;
+  usage_mode?: AccountUsageMode;
   last4_masked: string | null;
   current_balance: string;
   last_reconciled_at: string | null;
@@ -62,6 +67,7 @@ export interface AccountBalanceItem {
   name: string;
   institution: string | null;
   account_type: string;
+  usage_mode?: AccountUsageMode | string;
   currency: string;
   balance_original: string;
   fx_rate_to_base: string;
@@ -82,23 +88,37 @@ export interface UpcomingObligationItem {
   total_amount_base: string;
 }
 
+export type BudgetMode = "paycheck_cycle" | "liquid_balance";
+export type ConfidenceStatus = "detected" | "estimated" | "needs_input";
+export type SavingsPresetKey = "maintain_current" | "relaxed" | "balanced" | "ambitious";
+export type ClarificationQuestionKind =
+  | "remittance_purpose"
+  | "investment_recurring"
+  | "account_usage_mode"
+  | "income_payday_quick";
+
 export interface SafeToSpendResult {
   user_id: string;
   as_of_date: string;
   base_currency: string;
+  budget_mode?: BudgetMode;
   cycle_start_date: string;
   cycle_end_date: string;
   days_remaining: number;
+  monthly_income_base?: string;
   liquid_balance_base: string;
   credit_card_balance_base: string;
   upcoming_obligations_base: string;
+  total_cycle_fixed_obligations_base?: string;
   monthly_savings_target_base: string;
   safe_to_spend_total: string;
   safe_to_spend_daily: string;
   safe_to_spend_weekly: string;
   cycle_spent_base: string;
+  cycle_variable_spent_base?: string;
   cycle_income_base: string;
   cycle_adjustments_base: string;
+  cash_buffer_warning?: boolean;
   excluded_transfers_count: number;
   excluded_duplicates_count: number;
   accounts: AccountBalanceItem[];
@@ -254,21 +274,56 @@ export interface SqlValidationEntry {
   error: string | null;
 }
 
+export type ActionProposalType =
+  | "log_transaction"
+  | "update_transaction"
+  | "upsert_fixed_obligation"
+  | "update_budget_profile";
+
+export type ActionProposalStatus = "pending" | "confirmed" | "cancelled" | "expired";
+
+export interface ActionProposalCardData {
+  id: string;
+  thread_id: string;
+  action_type: ActionProposalType;
+  status: ActionProposalStatus;
+  title: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  preview: Record<string, unknown>;
+  expires_at: string;
+  created_at: string;
+  resolved_at: string | null;
+  executed_result: Record<string, unknown> | null;
+}
+
+export interface ActionConfirmResponse {
+  proposal: ActionProposalCardData;
+  already_confirmed: boolean;
+  executed_result: Record<string, unknown>;
+  safe_to_spend: SafeToSpendResult;
+}
+
 export interface AgentChatResponse {
+  thread_id?: string | null;
   answer: string;
   intent:
     | "safe_to_spend"
     | "standard_analytics"
     | "ad_hoc_sql"
     | "reconcile_balance"
+    | "propose_action"
+    | "coaching"
+    | "clarify"
     | "general_guidance";
-  tool_badge: "typed_tool" | "sandboxed_sql" | "guidance";
+  tool_badge: "typed_tool" | "sandboxed_sql" | "action_proposal" | "guidance";
   tool_name: string | null;
   base_currency: string;
   data: Record<string, unknown>;
   table_columns: string[];
   table_rows: Array<Record<string, unknown>>;
   citations: AgentCitation[];
+  action_proposal?: ActionProposalCardData | null;
   sql_query: string | null;
   sql_attempts: number;
   sql_validation_log: SqlValidationEntry[];
@@ -278,6 +333,23 @@ export interface AgentChatResponse {
   error: string | null;
 }
 
+export interface AgentMessageItem {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  payload: AgentChatResponse | null;
+  action_proposal: ActionProposalCardData | null;
+  created_at: string;
+}
+
+export interface AgentThreadResponse {
+  id: string;
+  title: string | null;
+  created_at: string;
+  updated_at: string;
+  messages: AgentMessageItem[];
+}
+
 export type AgentStreamEvent =
   | {
       event: "node";
@@ -285,6 +357,11 @@ export type AgentStreamEvent =
       trace_id: string;
       intent: string | null;
       selected_tool: string | null;
+    }
+  | {
+      event: "answer_delta";
+      delta: string;
+      trace_id: string;
     }
   | {
       event: "final";
@@ -406,15 +483,47 @@ export interface OnboardingAccountInput {
   institution?: string;
   currency?: string;
   account_type: "bank" | "credit_card" | "e_wallet" | "cash";
+  usage_mode?: AccountUsageMode;
   opening_balance: string;
+}
+
+export interface OnboardingObligationInput {
+  name: string;
+  amount: string;
+  currency?: string;
+  due_day?: number;
+  enabled?: boolean;
+  merchant_pattern?: string;
+}
+
+export interface ClarificationAnswerInput {
+  question_id: string;
+  selected_option: string;
+  kind?: ClarificationQuestionKind;
+  merchant_pattern?: string | null;
+  account_institution?: string | null;
+  amount?: string | null;
+  currency?: string | null;
+  due_day?: number | null;
 }
 
 export interface OnboardingRequest {
   base_currency: "JPY" | "VND";
   timezone?: string;
+  living_context?: LivingContext | null;
+  transit_ic_mode?: TransitIcMode | null;
+  cycle_start_day?: number;
+  monthly_income?: string | null;
+  observed_monthly_savings_base?: string | null;
+  budget_mode?: BudgetMode | null;
   accounts?: OnboardingAccountInput[];
+  obligations?: OnboardingObligationInput[];
+  clarification_answers?: ClarificationAnswerInput[];
   monthly_fixed_bills?: string | null;
   monthly_savings_target?: string | null;
+  claim_email?: string | null;
+  analysis_id?: string | null;
+  import_transactions?: boolean;
   onboarding_completed?: boolean;
 }
 
@@ -435,5 +544,153 @@ export interface OnboardingResponse {
   user: UserProfile;
   accounts: AccountItem[];
   recurring_obligation: ObligationItem | null;
+  obligations?: ObligationItem[];
   safe_to_spend: SafeToSpendResult;
+  imported_transactions_count?: number;
+  skipped_duplicates_count?: number;
+  created_rules_count?: number;
+  access_token?: string | null;
+  expires_in?: number | null;
+}
+
+export interface DetectedAccountProfile {
+  name: string;
+  institution: string;
+  currency: string;
+  account_type: "bank" | "credit_card" | "e_wallet" | "cash";
+  usage_mode?: AccountUsageMode;
+  balance: string | null;
+  supports_email_autoforward: boolean;
+}
+
+export interface DetectedObligationProfile {
+  name: string;
+  merchant_pattern: string;
+  amount: string;
+  currency: string;
+  due_day: number;
+  category_slug: string;
+  enabled: boolean;
+  source: "history" | "bio";
+}
+
+export interface CoverageGapItem {
+  institution: string;
+  account_type: "bank" | "credit_card" | "e_wallet" | "cash";
+  reason: "selected_without_statement" | "direct_debit_without_statement";
+  message_vi: string;
+  message_en: string;
+  message: string;
+}
+
+export interface ClarificationOption {
+  value: string;
+  label_vi: string;
+  label_en: string;
+  label: string;
+  description_vi: string;
+  description_en: string;
+  description: string;
+  recommended: boolean;
+  effect_tx_type?: TxType | null;
+  effect_category_slug?: string | null;
+  effect_usage_mode?: AccountUsageMode | null;
+  add_as_fixed_obligation?: boolean;
+  count_as_observed_savings?: boolean;
+  create_user_rule?: boolean;
+  suggested_income?: string | null;
+  suggested_payday?: number | null;
+}
+
+export interface OnboardingClarificationQuestion {
+  id: string;
+  kind: ClarificationQuestionKind;
+  title_vi: string;
+  title_en: string;
+  title: string;
+  subtitle_vi: string;
+  subtitle_en: string;
+  subtitle: string;
+  merchant_pattern: string | null;
+  merchant_display: string | null;
+  account_institution: string | null;
+  account_currency: string | null;
+  amount: string | null;
+  currency: string | null;
+  impact_amount_base: string;
+  transaction_count: number;
+  default_option: string | null;
+  options: ClarificationOption[];
+}
+
+export interface SpendingInsightItem {
+  category_slug: string | null;
+  window_type: "monthly_average" | "observed_window" | "bio_estimate" | "ratio_summary";
+  observed_span_days: number;
+  amount: string | null;
+  currency: string | null;
+  text_vi: string;
+  text_en: string;
+  text: string;
+}
+
+export interface SavingsPresetOption {
+  key: SavingsPresetKey;
+  label_vi: string;
+  label_en: string;
+  label: string;
+  savings_pct: number;
+  recommended: boolean;
+  monthly_savings_target: string;
+  additional_savings_target?: string;
+  monthly_safe_to_spend: string;
+  daily_safe_to_spend: string;
+  currency: string;
+}
+
+export interface SampleTransactionPreview {
+  occurred_at: string;
+  merchant: string;
+  tx_type: TxType;
+  amount: string;
+  currency: string;
+  category_hint: string | null;
+  account_hint: string | null;
+}
+
+export interface OnboardingAnalysisResponse {
+  analysis_id: string;
+  living_context?: LivingContext | null;
+  effective_transit_ic_mode?: TransitIcMode;
+  primary_currency: "JPY" | "VND";
+  timezone: string;
+  cycle_start_day: number;
+  payday_status: ConfidenceStatus;
+  monthly_income: string | null;
+  income_status: ConfidenceStatus;
+  fixed_bills_total_base: string;
+  observed_monthly_savings_base?: string;
+  accrued_card_liability_base?: string;
+  detected_accounts: DetectedAccountProfile[];
+  detected_obligations: DetectedObligationProfile[];
+  coverage_gaps?: CoverageGapItem[];
+  clarification_questions?: OnboardingClarificationQuestion[];
+  insights: SpendingInsightItem[];
+  savings_presets: SavingsPresetOption[];
+  recommended_preset: SavingsPresetKey;
+  transactions_count: number;
+  sample_transactions: SampleTransactionPreview[];
+  observed_span_days: number;
+  files_processed: number;
+  files_succeeded: number;
+  files_failed: number;
+  warnings: string[];
+  supports_email_autoforward_banks: string[];
+  pii_redactions: number;
+  latency_ms: number;
+}
+
+export interface ImportStagedResponse {
+  imported_transactions_count: number;
+  skipped_duplicates_count: number;
 }

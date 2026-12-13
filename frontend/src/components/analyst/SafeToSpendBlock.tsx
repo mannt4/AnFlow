@@ -21,9 +21,14 @@ export function SafeToSpendBlock({
   const daily = toNumeric(data.safe_to_spend_daily as string | number);
   const weekly = toNumeric(data.safe_to_spend_weekly as string | number);
   const total = toNumeric(data.safe_to_spend_total as string | number);
+  const isPaycheck = data.budget_mode === "paycheck_cycle";
+  const monthlyInc = toNumeric(data.monthly_income_base as string | number);
   const liquid = toNumeric(data.liquid_balance_base as string | number);
-  const upcoming = toNumeric(data.upcoming_obligations_base as string | number);
+  const upcoming = toNumeric(
+    (data.total_cycle_fixed_obligations_base ?? data.upcoming_obligations_base) as string | number
+  );
   const savings = toNumeric(data.monthly_savings_target_base as string | number);
+  const cycleVar = toNumeric(data.cycle_variable_spent_base as string | number);
   const daysRem = Number(data.days_remaining ?? 0);
   const isTight = total <= 0;
 
@@ -77,32 +82,69 @@ export function SafeToSpendBlock({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 border-t border-[var(--border-hairline)] pt-2.5">
-        <div className="min-w-0">
-          <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
-            {pick("Đang có", "Available")}
-          </p>
-          <p className="money-num mt-0.5 text-xs font-semibold text-[var(--fg-primary)]">
-            {formatMoney(liquid, ccy, { compact: true })}
-          </p>
+      {isPaycheck ? (
+        <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-hairline)] pt-2.5 sm:grid-cols-4">
+          <div className="min-w-0">
+            <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+              {pick("Thu nhập", "Income")}
+            </p>
+            <p className="money-num mt-0.5 text-xs font-semibold text-[var(--fg-primary)]">
+              {formatMoney(monthlyInc, ccy, { compact: true })}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+              {pick("Cố định", "Fixed bills")}
+            </p>
+            <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
+              {formatMoney(upcoming, ccy, { compact: true })}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+              {pick("Tiết kiệm", "Savings")}
+            </p>
+            <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
+              {formatMoney(savings, ccy, { compact: true })}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+              {pick("Đã chi", "Spent")}
+            </p>
+            <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
+              {formatMoney(cycleVar, ccy, { compact: true })}
+            </p>
+          </div>
         </div>
-        <div className="min-w-0">
-          <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
-            {pick("Hóa đơn tới", "Upcoming bills")}
-          </p>
-          <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
-            {formatMoney(upcoming, ccy, { compact: true })}
-          </p>
+      ) : (
+        <div className="grid grid-cols-3 gap-2 border-t border-[var(--border-hairline)] pt-2.5">
+          <div className="min-w-0">
+            <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+              {pick("Đang có", "Available")}
+            </p>
+            <p className="money-num mt-0.5 text-xs font-semibold text-[var(--fg-primary)]">
+              {formatMoney(liquid, ccy, { compact: true })}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+              {pick("Hóa đơn tới", "Upcoming bills")}
+            </p>
+            <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
+              {formatMoney(upcoming, ccy, { compact: true })}
+            </p>
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+              {pick("Tiết kiệm", "Savings goal")}
+            </p>
+            <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
+              {formatMoney(savings, ccy, { compact: true })}
+            </p>
+          </div>
         </div>
-        <div className="min-w-0">
-          <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
-            {pick("Tiết kiệm", "Savings goal")}
-          </p>
-          <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
-            {formatMoney(savings, ccy, { compact: true })}
-          </p>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

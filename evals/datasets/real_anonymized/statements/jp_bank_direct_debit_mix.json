@@ -1,0 +1,53 @@
+{
+  "fixture_id": "jp_bank_direct_debit_mix",
+  "file": "jp_bank_direct_debit_mix.csv",
+  "encoding": "cp932",
+  "currency_hint": "JPY",
+  "expected_transactions": [
+    {
+      "occurred_date": "2026-10-10",
+      "merchant_keywords": [
+        "ラクテンカード"
+      ],
+      "amount": "28500",
+      "currency": "JPY",
+      "tx_type": "transfer"
+    },
+    {
+      "occurred_date": "2026-10-12",
+      "merchant_keywords": [
+        "ラクテン"
+      ],
+      "amount": "100000",
+      "currency": "JPY",
+      "tx_type": "transfer"
+    },
+    {
+      "occurred_date": "2026-10-14",
+      "merchant_keywords": [
+        "東京都水道局"
+      ],
+      "amount": "3450",
+      "currency": "JPY",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-10-15",
+      "merchant_keywords": [
+        "東京ガス"
+      ],
+      "amount": "4120",
+      "currency": "JPY",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-10-20",
+      "merchant_keywords": [
+        "給料"
+      ],
+      "amount": "280000",
+      "currency": "JPY",
+      "tx_type": "income"
+    }
+  ]
+}

@@ -6,16 +6,24 @@ import calendar
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Account, RecurringObligation, Transaction, User
+from app.db.models import Account, Category, RecurringObligation, Transaction, User
 from app.ledger.fx_service import FxService, quantize_money
 
 LIQUID_ACCOUNT_TYPES: frozenset[str] = frozenset({"bank", "e_wallet", "cash"})
+BudgetMode = Literal["paycheck_cycle", "liquid_balance"]
+_FIXED_BILL_CATEGORIES: frozenset[str] = frozenset(
+    {"housing_rent", "subscriptions", "utilities", "family_support"}
+)
+_GENERIC_OBLIGATION_PATTERNS: frozenset[str] = frozenset(
+    {"onboarding_fixed_bills", "monthly fixed bills", "fixed bills"}
+)
 
 
 class AccountBalanceItem(BaseModel):
@@ -23,6 +31,7 @@ class AccountBalanceItem(BaseModel):
     name: str
     institution: str | None = None
     account_type: str
+    usage_mode: str = "daily"
     currency: str
     balance_original: Decimal
     fx_rate_to_base: Decimal
@@ -49,19 +58,24 @@ class SafeToSpendResult(BaseModel):
     user_id: uuid.UUID
     as_of_date: date
     base_currency: str
+    budget_mode: BudgetMode = "liquid_balance"
     cycle_start_date: date
     cycle_end_date: date
     days_remaining: int
+    monthly_income_base: Decimal = Decimal("0.0000")
     liquid_balance_base: Decimal
     credit_card_balance_base: Decimal
     upcoming_obligations_base: Decimal
+    total_cycle_fixed_obligations_base: Decimal = Decimal("0.0000")
     monthly_savings_target_base: Decimal
     safe_to_spend_total: Decimal
     safe_to_spend_daily: Decimal
     safe_to_spend_weekly: Decimal
     cycle_spent_base: Decimal
+    cycle_variable_spent_base: Decimal = Decimal("0.0000")
     cycle_income_base: Decimal
     cycle_adjustments_base: Decimal
+    cash_buffer_warning: bool = False
     excluded_transfers_count: int = 0
     excluded_duplicates_count: int = 0
     accounts: list[AccountBalanceItem] = Field(default_factory=list)
@@ -130,6 +144,52 @@ def _parse_decimal_setting(raw: object, default: Decimal = Decimal("0")) -> Deci
         return quantize_money(default)
 
 
+def _matches_fixed_obligation(
+    *,
+    tx: Transaction,
+    category_slug: str | None,
+    tx_amount_base: Decimal,
+    obligation: RecurringObligation,
+    obligation_single_base: Decimal,
+) -> bool:
+    """Return True if a cycle expense represents an already-paid confirmed fixed obligation."""
+    tx_merch = (tx.merchant_normalized or tx.merchant_raw_sanitized or "").strip().lower()
+    ob_pat = (obligation.merchant_pattern or "").strip().lower()
+    ob_name = (obligation.name or "").strip().lower()
+
+    # 1. Explicit merchant_pattern / obligation name match (within generous +/-30% utility drift)
+    if ob_pat and len(ob_pat) >= 3 and ob_pat not in _GENERIC_OBLIGATION_PATTERNS:
+        pattern_hit = (ob_pat in tx_merch) or (len(tx_merch) >= 3 and tx_merch in ob_pat)
+        if not pattern_hit:
+            tokens = [tok for tok in ob_pat.split() if len(tok) >= 3]
+            if tokens and all(tok in tx_merch for tok in tokens):
+                pattern_hit = True
+        if pattern_hit:
+            if obligation_single_base <= Decimal("0"):
+                return True
+            diff_ratio = abs(tx_amount_base - obligation_single_base) / obligation_single_base
+            if diff_ratio <= Decimal("0.30"):
+                return True
+
+    if (
+        ob_name
+        and len(ob_name) >= 3
+        and ob_name not in _GENERIC_OBLIGATION_PATTERNS
+        and ob_name in tx_merch
+        and obligation_single_base > Decimal("0")
+    ):
+        diff_ratio = abs(tx_amount_base - obligation_single_base) / obligation_single_base
+        if diff_ratio <= Decimal("0.20"):
+            return True
+
+    # 2. Fixed-bill category match with amount within +/-10%
+    return bool(
+        category_slug in _FIXED_BILL_CATEGORIES
+        and obligation_single_base > Decimal("0")
+        and abs(tx_amount_base - obligation_single_base) / obligation_single_base <= Decimal("0.10")
+    )
+
+
 class SafeToSpendCalculator:
     """Computes exact multi-currency Safe-to-Spend per remaining day and week."""
 
@@ -142,6 +202,7 @@ class SafeToSpendCalculator:
         *,
         user_id: uuid.UUID,
         as_of_date: date | None = None,
+        settings_override: dict[str, object] | None = None,
     ) -> SafeToSpendResult:
         """Compute Safe-to-Spend inside an RLS-scoped session (`anflow_app` or `readonly_agent`)."""
         user_row = (
@@ -158,10 +219,21 @@ class SafeToSpendCalculator:
             tz = ZoneInfo("UTC")
 
         effective_date = as_of_date or datetime.now(tz).date()
-        settings_json = user_row.settings_json or {}
+        settings_json = dict(user_row.settings_json or {})
+        if settings_override:
+            settings_json.update(settings_override)
         cycle_start_day = int(settings_json.get("cycle_start_day", 1) or 1)
         monthly_savings_target = _parse_decimal_setting(
             settings_json.get("monthly_savings_target"), Decimal("0")
+        )
+        monthly_income_base = _parse_decimal_setting(
+            settings_json.get("monthly_income"), Decimal("0")
+        )
+        raw_budget_mode = str(settings_json.get("budget_mode") or "liquid_balance").strip().lower()
+        budget_mode: BudgetMode = (
+            "paycheck_cycle"
+            if raw_budget_mode == "paycheck_cycle" and monthly_income_base > Decimal("0")
+            else "liquid_balance"
         )
 
         cycle_start, cycle_end = compute_cycle_bounds(effective_date, cycle_start_day)
@@ -186,7 +258,11 @@ class SafeToSpendCalculator:
                 to_currency=base_currency,
                 as_of_date=effective_date,
             )
-            is_liquid = acct.account_type in LIQUID_ACCOUNT_TYPES
+            acct_usage_mode = getattr(acct, "usage_mode", None) or "daily"
+            is_liquid = (
+                acct.account_type in LIQUID_ACCOUNT_TYPES
+                and acct_usage_mode != "savings_investment"
+            )
             if is_liquid:
                 liquid_total += bal_base
             elif acct.account_type == "credit_card":
@@ -198,6 +274,7 @@ class SafeToSpendCalculator:
                     name=acct.name,
                     institution=acct.institution,
                     account_type=acct.account_type,
+                    usage_mode=acct_usage_mode,
                     currency=acct.currency.upper(),
                     balance_original=bal_orig,
                     fx_rate_to_base=quote.rate,
@@ -207,7 +284,7 @@ class SafeToSpendCalculator:
                 )
             )
 
-        # 2. Upcoming Confirmed Recurring Obligations in [effective_date, cycle_end]
+        # 2. Confirmed Recurring Obligations
         obligations = (
             (
                 await session.execute(
@@ -220,15 +297,29 @@ class SafeToSpendCalculator:
             .all()
         )
         upcoming_total = Decimal("0.0000")
+        total_cycle_fixed = Decimal("0.0000")
         upcoming_items: list[UpcomingObligationItem] = []
+        # Track active cycle obligation slots for double-count prevention in paycheck_cycle mode
+        cycle_obligation_slots: list[tuple[RecurringObligation, Decimal, int]] = []
 
         for ob in obligations:
-            occ = count_obligation_occurrences_in_window(
-                next_due_date=ob.next_due_date,
-                cadence=ob.cadence,
-                window_start=effective_date,
-                window_end=cycle_end,
-            )
+            if budget_mode == "paycheck_cycle":
+                if ob.cadence == "monthly":
+                    occ = 1
+                else:
+                    occ = count_obligation_occurrences_in_window(
+                        next_due_date=ob.next_due_date,
+                        cadence=ob.cadence,
+                        window_start=cycle_start,
+                        window_end=cycle_end,
+                    )
+            else:
+                occ = count_obligation_occurrences_in_window(
+                    next_due_date=ob.next_due_date,
+                    cadence=ob.cadence,
+                    window_start=effective_date,
+                    window_end=cycle_end,
+                )
             if occ <= 0:
                 continue
             amt_orig = quantize_money(Decimal(ob.amount))
@@ -241,6 +332,8 @@ class SafeToSpendCalculator:
             )
             total_ob_base = quantize_money(single_base * Decimal(occ))
             upcoming_total += total_ob_base
+            total_cycle_fixed += total_ob_base
+            cycle_obligation_slots.append((ob, single_base, occ))
             upcoming_items.append(
                 UpcomingObligationItem(
                     obligation_id=ob.id,
@@ -255,20 +348,7 @@ class SafeToSpendCalculator:
                 )
             )
 
-        # 3. Safe-to-Spend exact Decimal arithmetic
-        liquid_total = quantize_money(liquid_total)
-        credit_card_total = quantize_money(credit_card_total)
-        upcoming_total = quantize_money(upcoming_total)
-        safe_total = quantize_money(liquid_total - upcoming_total - monthly_savings_target)
-        safe_daily = (safe_total / Decimal(days_remaining)).quantize(
-            Decimal("0.0001"), rounding=ROUND_HALF_UP
-        )
-        weekly_span = min(7, days_remaining)
-        safe_weekly = (safe_total * Decimal(weekly_span) / Decimal(days_remaining)).quantize(
-            Decimal("0.0001"), rounding=ROUND_HALF_UP
-        )
-
-        # 4. Cycle cash-flow totals (strictly excluding `transfer` and `merged_duplicate`!)
+        # 3. Cycle cash-flow totals (strictly excluding `transfer` and `merged_duplicate`!)
         cycle_start_dt = datetime(
             cycle_start.year, cycle_start.month, cycle_start.day, 0, 0, 0, tzinfo=tz
         ).astimezone(UTC)
@@ -286,22 +366,32 @@ class SafeToSpendCalculator:
         tx_rows = (
             (
                 await session.execute(
-                    select(Transaction).where(
+                    select(Transaction)
+                    .where(
                         Transaction.occurred_at >= cycle_start_dt,
                         Transaction.occurred_at <= cycle_end_dt,
                     )
+                    .order_by(Transaction.occurred_at.asc())
                 )
             )
             .scalars()
             .all()
         )
 
+        cat_slug_by_id: dict[uuid.UUID, str] = {}
+        if budget_mode == "paycheck_cycle" and tx_rows:
+            cat_slug_by_id = {
+                c.id: c.slug for c in (await session.execute(select(Category))).scalars().all()
+            }
+
         cycle_expenses = Decimal("0.0000")
+        cycle_variable_expenses = Decimal("0.0000")
         cycle_refunds = Decimal("0.0000")
         cycle_income = Decimal("0.0000")
         cycle_adjustments = Decimal("0.0000")
         excluded_transfers = 0
         excluded_duplicates = 0
+        remaining_slots = [slots for _, _, slots in cycle_obligation_slots]
 
         for tx in tx_rows:
             if tx.status == "merged_duplicate":
@@ -313,6 +403,26 @@ class SafeToSpendCalculator:
             amt_b = quantize_money(Decimal(tx.amount_base))
             if tx.tx_type == "expense":
                 cycle_expenses += amt_b
+                if budget_mode == "paycheck_cycle":
+                    cat_slug = cat_slug_by_id.get(tx.category_id) if tx.category_id else None
+                    matched_fixed = False
+                    for idx, (ob, ob_single_base, _occ) in enumerate(cycle_obligation_slots):
+                        if remaining_slots[idx] <= 0:
+                            continue
+                        if _matches_fixed_obligation(
+                            tx=tx,
+                            category_slug=cat_slug,
+                            tx_amount_base=amt_b,
+                            obligation=ob,
+                            obligation_single_base=ob_single_base,
+                        ):
+                            remaining_slots[idx] -= 1
+                            matched_fixed = True
+                            break
+                    if not matched_fixed:
+                        cycle_variable_expenses += amt_b
+                else:
+                    cycle_variable_expenses += amt_b
             elif tx.tx_type == "refund":
                 cycle_refunds += amt_b
             elif tx.tx_type == "income":
@@ -321,24 +431,56 @@ class SafeToSpendCalculator:
                 cycle_adjustments += amt_b
 
         cycle_spent = quantize_money(cycle_expenses - cycle_refunds)
+        cycle_variable_spent = quantize_money(cycle_variable_expenses - cycle_refunds)
+
+        # 4. Safe-to-Spend exact Decimal arithmetic (Paycheck-Cycle vs Liquid-Balance)
+        liquid_total = quantize_money(liquid_total)
+        credit_card_total = quantize_money(credit_card_total)
+        upcoming_total = quantize_money(upcoming_total)
+        total_cycle_fixed = quantize_money(total_cycle_fixed)
+
+        if budget_mode == "paycheck_cycle":
+            safe_total = quantize_money(
+                monthly_income_base
+                - total_cycle_fixed
+                - monthly_savings_target
+                - cycle_variable_spent
+            )
+            cash_buffer_warning = bool(liquid_total > Decimal("0") and liquid_total < safe_total)
+        else:
+            safe_total = quantize_money(liquid_total - upcoming_total - monthly_savings_target)
+            cash_buffer_warning = False
+
+        safe_daily = (safe_total / Decimal(days_remaining)).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP
+        )
+        weekly_span = min(7, days_remaining)
+        safe_weekly = (safe_total * Decimal(weekly_span) / Decimal(days_remaining)).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP
+        )
 
         return SafeToSpendResult(
             user_id=user_id,
             as_of_date=effective_date,
             base_currency=base_currency,
+            budget_mode=budget_mode,
             cycle_start_date=cycle_start,
             cycle_end_date=cycle_end,
             days_remaining=days_remaining,
+            monthly_income_base=monthly_income_base,
             liquid_balance_base=liquid_total,
             credit_card_balance_base=credit_card_total,
             upcoming_obligations_base=upcoming_total,
+            total_cycle_fixed_obligations_base=total_cycle_fixed,
             monthly_savings_target_base=monthly_savings_target,
             safe_to_spend_total=safe_total,
             safe_to_spend_daily=safe_daily,
             safe_to_spend_weekly=safe_weekly,
             cycle_spent_base=cycle_spent,
+            cycle_variable_spent_base=cycle_variable_spent,
             cycle_income_base=quantize_money(cycle_income),
             cycle_adjustments_base=quantize_money(cycle_adjustments),
+            cash_buffer_warning=cash_buffer_warning,
             excluded_transfers_count=excluded_transfers,
             excluded_duplicates_count=excluded_duplicates,
             accounts=account_items,

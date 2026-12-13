@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from app.privacy.gmail_verifier import detect_gmail_forwarding_verification
 from app.privacy.injection_guard import frame_untrusted_text, inspect_prompt_injection
-from app.privacy.models import PrivacyAction, PrivacyGateResult
-from app.privacy.otp_dropper import is_otp_or_auth_email
-from app.privacy.pii_scrubber import scrub_html_pii, scrub_text_pii
+from app.privacy.models import PiiScrubResult, PrivacyAction, PrivacyGateResult
+from app.privacy.otp_dropper import (
+    is_otp_or_auth_email,
+    is_promotional_or_statement_summary_email,
+)
+from app.privacy.pii_scrubber import scrub_html_pii, scrub_tabular_cell, scrub_text_pii
 
 
 class PrivacyGate:
@@ -52,6 +55,18 @@ class PrivacyGate:
             return PrivacyGateResult(
                 action=PrivacyAction.DROP_OTP,
                 reason=drop_reason,
+            )
+
+        # Step 2b: Drop promotional ads & monthly statement balance summaries BEFORE Template/LLM
+        drop_non_tx, non_tx_reason = is_promotional_or_statement_summary_email(
+            subject=subject,
+            body_text=body_text,
+            body_html=body_html,
+        )
+        if drop_non_tx:
+            return PrivacyGateResult(
+                action=PrivacyAction.DROP_NON_TX,
+                reason=non_tx_reason,
             )
 
         # Step 3: Local deterministic PII scrubbing
@@ -107,6 +122,10 @@ class PrivacyGate:
             injection_risk_score=injection_check.risk_score,
             injection_patterns=injection_check.matched_patterns,
         )
+
+    def scrub_cell(self, value: str, *, column_role: str = "generic") -> PiiScrubResult:
+        """Scrub a single tabular cell in isolation according to its semantic column role."""
+        return scrub_tabular_cell(value, column_role=column_role)
 
     def process_text(self, text: str, *, context_label: str = "text_ingest") -> PrivacyGateResult:
         """Scrub PII and frame quick-text, voice transcripts, or CSV/PDF text."""

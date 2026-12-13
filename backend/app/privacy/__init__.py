@@ -13,8 +13,11 @@ from app.privacy.models import (
     PrivacyAction,
     PrivacyGateResult,
 )
-from app.privacy.otp_dropper import is_otp_or_auth_email
-from app.privacy.pii_scrubber import scrub_html_pii, scrub_text_pii
+from app.privacy.otp_dropper import (
+    is_otp_or_auth_email,
+    is_promotional_or_statement_summary_email,
+)
+from app.privacy.pii_scrubber import scrub_html_pii, scrub_tabular_cell, scrub_text_pii
 
 __all__ = [
     "GmailVerificationInfo",
@@ -27,6 +30,8 @@ __all__ = [
     "frame_untrusted_text",
     "inspect_prompt_injection",
     "is_otp_or_auth_email",
+    "is_promotional_or_statement_summary_email",
     "scrub_html_pii",
+    "scrub_tabular_cell",
     "scrub_text_pii",
 ]

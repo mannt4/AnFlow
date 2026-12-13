@@ -54,33 +54,15 @@ async def test_multimodal_quick_text_multi_currency_code_switched_split(
 
 
 @pytest.mark.asyncio
-async def test_multimodal_batch_screenshot_10_transactions_paypay(
+async def test_multimodal_blocks_batch_screenshot_and_multi_file_uploads(
     api_client: AsyncClient,
     two_test_users: tuple[User, User],
 ) -> None:
-    """Batch Screenshot contract: 1 PayPay/VCB screenshot yields 10 transactions in 1 pass."""
+    """Out-of-scope batch_screenshot and multi-file uploads MUST return HTTP 422."""
     user_a, _ = two_test_users
-    batch_payload = {
-        "source_channel": "batch_screenshot",
-        "is_financial_document": True,
-        "items": [
-            {
-                "tx_type": "expense",
-                "amount": str(450 + i * 110),
-                "currency": "JPY",
-                "occurred_at": f"2026-03-{10 + i:02d}T12:00:00+09:00",
-                "merchant": f"PayPay Store #{i + 1}",
-                "account_hint": "PayPay",
-                "category_hint": "convenience_store",
-                "confidence": 0.94,
-                "external_ref": f"paypay_row_{i + 1}_{uuid.uuid4().hex[:6]}",
-            }
-            for i in range(10)
-        ],
-    }
-    # Synthetic PNG header + embedded offline mock fixture marker
-    fake_png = b"\x89PNG\r\n\x1a\nANFLOW_MOCK_JSON:" + json.dumps(batch_payload).encode("utf-8")
+    fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
+    # 1. batch_screenshot -> HTTP 422 guiding user to CSV/PDF statement export
     resp = await api_client.post(
         "/api/v1/ingest/multimodal",
         data={
@@ -90,12 +72,57 @@ async def test_multimodal_batch_screenshot_10_transactions_paypay(
         },
         files={"file": ("paypay_history.png", fake_png, "image/png")},
     )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["action"] == "ingested"
-    assert data["transactions_created"] == 10
-    assert len(data["transactions"]) == 10
-    assert all(t["currency_original"] == "JPY" for t in data["transactions"])
+    assert resp.status_code == 422
+    detail_low = resp.json()["detail"].lower()
+    assert "csv" in detail_low and "pdf" in detail_low
+
+    # 2. Multi-file upload on receipt_photo -> HTTP 422 (strictly 1 image = 1 transaction)
+    resp_multi = await api_client.post(
+        "/api/v1/ingest/multimodal",
+        data={"channel": "receipt_photo", "user_id": str(user_a.id)},
+        files=[
+            ("files", ("r1.jpg", b"\xff\xd8\xff\xe0" + b"\x00" * 16, "image/jpeg")),
+            ("files", ("r2.jpg", b"\xff\xd8\xff\xe0" + b"\x00" * 16, "image/jpeg")),
+        ],
+    )
+    assert resp_multi.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_statement_rejects_excel_xlsx_and_xls_with_422(
+    api_client: AsyncClient,
+    two_test_users: tuple[User, User],
+) -> None:
+    """Excel (.xlsx / .xls) uploads MUST return HTTP 422 guiding user to save as CSV or PDF."""
+    user_a, _ = two_test_users
+
+    r_xlsx = await api_client.post(
+        "/api/v1/ingest/statement",
+        data={"user_id": str(user_a.id)},
+        files={
+            "file": (
+                "mufg_2026.xlsx",
+                b"PK\x03\x04fake-xlsx-payload",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert r_xlsx.status_code == 422
+    assert "csv" in r_xlsx.json()["detail"].lower()
+
+    r_xls = await api_client.post(
+        "/api/v1/ingest/statement",
+        data={"user_id": str(user_a.id)},
+        files={
+            "file": (
+                "vcb_2026.xls",
+                b"<table><tr><td>Date</td></tr></table>",
+                "application/vnd.ms-excel",
+            )
+        },
+    )
+    assert r_xls.status_code == 422
+    assert "csv" in r_xls.json()["detail"].lower()
 
 
 @pytest.mark.asyncio

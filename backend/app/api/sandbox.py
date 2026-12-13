@@ -219,6 +219,7 @@ async def start_recruiter_sandbox(
         settings_json={
             "is_sandbox": True,
             "onboarding_completed": True,
+            "budget_mode": "liquid_balance",
             "monthly_savings_target": "60000",
             "cycle_start_day": 1,
         },

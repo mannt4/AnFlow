@@ -39,12 +39,13 @@ from app.core.security import extract_ingest_alias, verify_webhook_signature
 from app.db.models import IngestJob
 from app.ingestion.schemas import IngestResult, SourceChannel
 from app.ingestion.service import IngestionService
+from app.ingestion.tabular import is_excel_filename_or_mime
 from app.llm.gateway import LLMGateway, get_llm_gateway
 from app.privacy.pii_scrubber import scrub_text_pii
 
 router = APIRouter(prefix="/api/v1/ingest", tags=["ingest"])
 
-MAX_MEDIA_BYTES = 15 * 1024 * 1024  # 15 MB
+MAX_MEDIA_BYTES = 15 * 1024 * 1024  # 15 MB per file
 MAX_STATEMENT_BYTES = 20 * 1024 * 1024  # 20 MB
 
 
@@ -259,22 +260,50 @@ async def ingest_multimodal(
     text: Annotated[str | None, Form()] = None,
     source_hint: Annotated[str | None, Form()] = None,
     file: Annotated[UploadFile | None, File()] = None,
+    files: Annotated[list[UploadFile] | None, File()] = None,
     settings: Settings = Depends(get_settings),  # noqa: B008
     service: IngestionService = Depends(get_ingestion_service),  # noqa: B008
 ) -> IngestResult:
-    """Multimodal ingestion for batch screenshots, receipts, 3s voice audio, and quick-text."""
+    """Multimodal ingestion for single receipt/transfer photos, 3s voice audio, and quick-text."""
     resolved_uid = _resolve_user_uuid(user_id, x_user_id, authorization, settings)
+
+    if channel == "batch_screenshot":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Ảnh chụp danh sách lịch sử (batch_screenshot) không còn được hỗ trợ. "
+                "Vui lòng xuất file sao kê CSV hoặc PDF từ ứng dụng ngân hàng/ví "
+                "(PayPay, MUFG, SMBC, Rakuten...) và tải lên qua mục Sao kê CSV / PDF."
+            ),
+        )
+
+    all_uploads: list[UploadFile] = []
+    if file is not None:
+        all_uploads.append(file)
+    if files:
+        all_uploads.extend(files)
+
+    if len(all_uploads) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Chỉ hỗ trợ tải lên tối đa 1 tệp cho mỗi lượt chụp hóa đơn (1 ảnh = 1 giao dịch) "
+                "hoặc ghi âm giọng nói."
+            ),
+        )
 
     file_bytes: bytes | None = None
     mime_type: str | None = None
-    if file is not None:
-        file_bytes = await file.read()
-        if len(file_bytes) > MAX_MEDIA_BYTES:
+    if all_uploads:
+        up = all_uploads[0]
+        raw = await up.read()
+        if len(raw) > MAX_MEDIA_BYTES:
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail="Uploaded media exceeds 15 MB limit",
             )
-        mime_type = file.content_type
+        file_bytes = raw
+        mime_type = up.content_type
 
     try:
         return await service.ingest_multimodal(
@@ -287,7 +316,7 @@ async def ingest_multimodal(
         )
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
 
@@ -308,11 +337,20 @@ async def ingest_statement(
     lower_name = filename.lower()
     mime_type = (file.content_type or "").lower()
 
+    if is_excel_filename_or_mime(filename, mime_type):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Tệp Excel (.xlsx / .xls) không được hỗ trợ. "
+                "Vui lòng lưu hoặc xuất sao kê sang định dạng .csv hoặc .pdf rồi tải lên lại."
+            ),
+        )
+
     is_supported = (
-        lower_name.endswith((".csv", ".pdf"))
+        lower_name.endswith((".csv", ".tsv", ".pdf"))
         or "csv" in mime_type
         or "pdf" in mime_type
-        or mime_type == "text/plain"
+        or mime_type in ("text/plain", "text/tab-separated-values")
     )
     if not is_supported:
         raise HTTPException(
@@ -323,22 +361,36 @@ async def ingest_statement(
     file_bytes = await file.read()
     if not file_bytes:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Uploaded statement file is empty",
+        )
+    if is_excel_filename_or_mime(filename, mime_type, file_bytes):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Tệp Excel (.xlsx / .xls) không được hỗ trợ. "
+                "Vui lòng lưu hoặc xuất sao kê sang định dạng .csv hoặc .pdf rồi tải lên lại."
+            ),
         )
     if len(file_bytes) > MAX_STATEMENT_BYTES:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail="Statement file exceeds 20 MB limit",
         )
 
-    return await service.ingest_statement(
-        user_id=resolved_uid,
-        file_bytes=file_bytes,
-        filename=filename,
-        mime_type=file.content_type,
-        currency_hint=currency_hint,
-    )
+    try:
+        return await service.ingest_statement(
+            user_id=resolved_uid,
+            file_bytes=file_bytes,
+            filename=filename,
+            mime_type=file.content_type,
+            currency_hint=currency_hint,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
 
 
 @router.get("/jobs", response_model=list[IngestJobSummary])

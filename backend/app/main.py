@@ -6,8 +6,9 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.api.agent import router as agent_router
@@ -16,9 +17,11 @@ from app.api.hitl import router as hitl_router
 from app.api.ingest import router as ingest_router
 from app.api.ledger import router as ledger_router
 from app.api.metrics import router as metrics_router
+from app.api.onboarding import router as onboarding_router
 from app.api.sandbox import router as sandbox_router
 from app.core.config import get_settings
 from app.core.database import close_db_manager, get_db_manager
+from app.core.errors import StructuredHTTPException
 from app.workers.scheduler import BackgroundWorkerRunner
 
 
@@ -64,6 +67,17 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.exception_handler(StructuredHTTPException)
+    async def structured_http_exception_handler(
+        _request: Request, exc: StructuredHTTPException
+    ) -> JSONResponse:
+        content = {"detail": exc.detail, "code": exc.code, **exc.extra}
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=content,
+            headers=exc.headers or None,
+        )
+
     @app.get("/health", tags=["system"])
     async def health_check() -> dict[str, str]:
         db = get_db_manager()
@@ -72,6 +86,7 @@ def create_app() -> FastAPI:
         return {"status": "ok", "service": "anflow-backend"}
 
     app.include_router(auth_router)
+    app.include_router(onboarding_router)
     app.include_router(ingest_router)
     app.include_router(ledger_router)
     app.include_router(hitl_router)

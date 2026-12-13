@@ -428,4 +428,25 @@ def evaluate_regression_gates(summary: dict[str, Any]) -> list[GateCheck]:
         )
     )
 
+    if "generalization_e1_e7" in summary:
+        gen = summary["generalization_e1_e7"]
+        gen_rate = float(gen["pass_rate_pct"])
+        bench_s = float(gen["benchmark_400_rows_seconds"])
+        gates.append(
+            GateCheck(
+                name="Generalization Ingestion Suite (E1-E7)",
+                target_display="100.0%",
+                measured_display=f"{gen_rate:.1f}% ({gen['passed_checks']}/{gen['total_checks']})",
+                passed=gen_rate == 100.0,
+            )
+        )
+        gates.append(
+            GateCheck(
+                name="400-Row Statement Batch Throughput",
+                target_display="< 5.00 s",
+                measured_display=f"{bench_s:.2f} s ({gen['benchmark_400_p3_llm_calls']} LLM calls)",
+                passed=bench_s < 5.0 and int(gen["benchmark_400_p3_llm_calls"]) <= 3,
+            )
+        )
+
     return gates

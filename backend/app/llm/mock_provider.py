@@ -8,6 +8,7 @@ real DOM-derived declarative `TemplateSpec` JSONs, and deterministic 768-dim vec
 from __future__ import annotations
 
 import base64
+import calendar
 import hashlib
 import json
 import math
@@ -15,8 +16,8 @@ import re
 import uuid
 from collections import deque
 from collections.abc import Callable
-from datetime import UTC, datetime
-from decimal import Decimal
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -92,12 +93,22 @@ class MockLLMProvider:
 
         if task_kind == "synthesize_template":
             content = json.dumps(_mock_synthesize_template(user_text, meta), ensure_ascii=False)
+        elif task_kind == "infer_csv_schema":
+            content = json.dumps(_mock_infer_csv_schema(user_text, meta), ensure_ascii=False)
         elif task_kind == "entity_resolution_tie_breaker":
             content = json.dumps(_mock_entity_resolution(user_text, meta), ensure_ascii=False)
         elif task_kind == "categorize_transaction":
             content = json.dumps(_mock_categorize_transaction(user_text, meta), ensure_ascii=False)
+        elif task_kind == "categorize_transactions_batch":
+            content = json.dumps(
+                _mock_categorize_transactions_batch(user_text, meta), ensure_ascii=False
+            )
         elif task_kind == "agent_router":
             content = json.dumps(_mock_agent_router(user_text, meta), ensure_ascii=False)
+        elif task_kind == "agent_synthesizer":
+            content = _mock_agent_synthesizer(user_text, meta)
+        elif task_kind == "transcribe_agent_voice":
+            content = _mock_transcribe_agent_voice(user_text, meta, embedded_payload)
         elif task_kind in ("generate_safe_sql", "repair_safe_sql"):
             content = json.dumps(_mock_generate_safe_sql(user_text, meta), ensure_ascii=False)
         elif embedded_payload is not None:
@@ -393,13 +404,17 @@ def _normalize_amount(raw_num: str, currency: str, multiplier: Decimal) -> Decim
 
 
 def _infer_tx_type(clause: str) -> str:
-    lower = clause.lower()
+    # Strip explanatory bank disclaimers (e.g. MUFG's "マイナス金額の場合はご入金となります")
+    cleaned = re.sub(r"マイナス金額の場合はご入金[^\n]*", "", clause)
+    lower = cleaned.lower()
     if any(k in lower for k in ("refund", "hoàn tiền", "返金", "cashback")):
         return "refund"
-    if any(k in lower for k in ("salary", "lương", "給与", "tiền vào", "credited", "入金")):
-        return "income"
     if any(k in lower for k in ("chuyển khoản nội bộ", "internal transfer", "口座間振替")):
         return "transfer"
+    if any(
+        k in lower for k in ("salary", "lương", "給与", "給料", "tiền vào", "credited", "入金")
+    ) and not any(k in lower for k in ("ご利用金額", "ご利用先", "お引落金額")):
+        return "income"
     return "expense"
 
 
@@ -530,6 +545,60 @@ def _mock_extract_transactions(prompt_text: str, *, source_channel: str) -> dict
     }
 
 
+def _mock_infer_csv_schema(prompt_text: str, meta: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic 1-shot CsvSchemaSpec inference from 3 sample rows for cryptic headers."""
+    sample_rows: list[list[str]] = []
+    for line in prompt_text.splitlines():
+        if line.strip().startswith("SAMPLE ROW"):
+            cells = re.findall(r"\[\d+\]='([^']*)'|\[\d+\]=\"([^\"]*)\"", line)
+            row = [a or b for a, b in cells]
+            if row:
+                sample_rows.append(row)
+
+    n_cols = int(meta.get("num_columns") or (len(sample_rows[0]) if sample_rows else 4))
+    date_col = 0
+    amount_col: int | None = None
+    currency_col: int | None = None
+    merchant_cols: list[int] = []
+
+    date_re = re.compile(r"^\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}")
+    num_re = re.compile(r"^[+-]?\d{1,3}(?:[,.]\d{3})*(?:\.\d+)?$|^[+-]?\d+(?:\.\d+)?$")
+    ccy_re = re.compile(r"^[A-Z]{3}$")
+
+    for col in range(n_cols):
+        vals = [r[col].strip() for r in sample_rows if col < len(r) and r[col].strip()]
+        if not vals:
+            continue
+        if all(date_re.match(v) for v in vals):
+            date_col = col
+        elif all(ccy_re.match(v) for v in vals):
+            currency_col = col
+        elif all(num_re.match(v) for v in vals) and amount_col is None:
+            amount_col = col
+        elif not merchant_cols:
+            merchant_cols.append(col)
+
+    if not merchant_cols:
+        merchant_cols = [min(1, max(0, n_cols - 1))]
+    if amount_col is None:
+        amount_col = min(2, max(0, n_cols - 1))
+
+    ccy_hint_m = re.search(r"Currency hint:\s*([A-Z]{3})", prompt_text)
+    fallback_ccy = ccy_hint_m.group(1) if ccy_hint_m else "JPY"
+    settlement = None if currency_col is not None else fallback_ccy
+    return {
+        "header_hash": str(meta.get("header_hash", "")),
+        "profile_name": "llm_1shot_schema",
+        "date_col": date_col,
+        "merchant_cols": merchant_cols,
+        "amount_col": amount_col,
+        "currency_col": currency_col,
+        "settlement_currency": settlement,
+        "date_dayfirst": False,
+        "signed_positive_is_expense": False,
+    }
+
+
 def _mock_synthesize_template(prompt_text: str, meta: dict[str, Any]) -> dict[str, Any]:
     """Fallback payload when synthesizer asks MockLLMProvider directly.
 
@@ -638,63 +707,1157 @@ def _mock_categorize_transaction(prompt_text: str, meta: dict[str, Any]) -> dict
     }
 
 
-def _mock_agent_router(prompt_text: str, _meta: dict[str, Any]) -> dict[str, Any]:
-    lower = prompt_text.lower()
-    if any(
-        k in lower for k in ("safe to spend", "safe-to-spend", "left to spend", "chi tiêu an toàn")
+def _mock_categorize_transactions_batch(
+    prompt_text: str, _meta: dict[str, Any]
+) -> dict[str, Any]:
+    """Deterministic offline batched Tier 1 categorizer handling 15-20 unique groups/call."""
+    preds: list[dict[str, Any]] = []
+    line_re = re.compile(
+        r"group_id=(?P<gid>\S+)\s*\|\s*merchant=(?P<merch>'[^']*'|\"[^\"]*\")\s*\|\s*type=(?P<tt>\S+)"
+    )
+    for m in line_re.finditer(prompt_text):
+        gid = m.group("gid")
+        merch = m.group("merch")[1:-1]
+        tt = m.group("tt")
+        single = _mock_categorize_transaction(f"Merchant: {merch}", {"tx_type": tt})
+        preds.append(
+            {
+                "group_id": gid,
+                "category_slug": single["category_slug"],
+                "confidence": single["confidence"],
+                "reasoning": single["reasoning"],
+            }
+        )
+    return {"predictions": preds}
+
+
+_MONTH_NAME_MAP: dict[str, int] = {
+    "january": 1,
+    "jan": 1,
+    "february": 2,
+    "feb": 2,
+    "march": 3,
+    "mar": 3,
+    "april": 4,
+    "apr": 4,
+    "may": 5,
+    "june": 6,
+    "jun": 6,
+    "july": 7,
+    "jul": 7,
+    "august": 8,
+    "aug": 8,
+    "september": 9,
+    "sep": 9,
+    "sept": 9,
+    "october": 10,
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
+}
+
+_CAT_SYNONYMS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("food_dining", ("ăn uống", "food_dining", "food", "dining", "bữa ăn", "nhà hàng")),
+    ("groceries", ("đi chợ", "siêu thị", "groceries", "grocery", "supermarket")),
+    ("convenience_store", ("tiện lợi", "konbini", "convenience_store", "convenience")),
+    ("transport", ("di chuyển", "tàu xe", "transport", "transit", "đi lại")),
+    ("housing_rent", ("nhà ở", "tiền nhà", "housing_rent", "rent")),
+    ("utilities", ("điện nước", "internet", "viễn thông", "utilities")),
+    ("shopping", ("mua sắm", "shopping")),
+    ("health_medical", ("sức khỏe", "y tế", "health_medical", "medical")),
+    ("entertainment", ("giải trí", "entertainment")),
+    ("subscriptions", ("gói đăng ký", "subscription", "subscriptions", "định kỳ")),
+    ("education", ("giáo dục", "học tập", "education")),
+    ("family_support", ("gửi gia đình", "gia đình", "family_support", "remittance")),
+    ("travel", ("du lịch", "travel")),
+    ("investment_savings", ("đầu tư", "tiết kiệm", "investment_savings", "nisa")),
+    ("ewallet_topup", ("nạp ví", "ewallet_topup")),
+    ("p2p_settlement", ("bạn bè", "chia tiền", "p2p_settlement")),
+    ("other_expense", ("khác", "other_expense")),
+)
+
+
+def _extract_copilot_router_context(prompt_text: str) -> tuple[dict[str, Any], str]:
+    ctx: dict[str, Any] = {}
+    ctx_marker = "CONTEXT_JSON:\n"
+    msg_marker = "\n\nCURRENT_USER_MESSAGE:\n"
+    if ctx_marker in prompt_text and msg_marker in prompt_text:
+        start = prompt_text.index(ctx_marker) + len(ctx_marker)
+        end = prompt_text.index(msg_marker, start)
+        try:
+            parsed = json.loads(prompt_text[start:end].strip())
+            if isinstance(parsed, dict):
+                ctx = parsed
+        except json.JSONDecodeError:
+            ctx = {}
+        msg_raw = prompt_text[end + len(msg_marker) :]
+        question = _extract_untrusted_payload(msg_raw)
+    else:
+        question = _extract_untrusted_payload(prompt_text)
+    return ctx, question
+
+
+def _parse_copilot_amount_currency(
+    text: str,
+    *,
+    default_currency: str = "JPY",
+) -> tuple[Decimal | None, str, str]:
+    """Parse JPY/VND/USD/man/triệu/k amounts cleanly (including VN dot-grouped `1.200 yên`)."""
+    # 1. Japanese/Vietnamese `man` / `vạn` / `万` -> x 10,000 JPY
+    m_man = re.search(
+        r"(?<!\d)(\d+(?:[.,]\d+)?)\s*(?:man|vạn|万)(?![a-zA-Z\u00C0-\u024F])",
+        text,
+        re.IGNORECASE,
+    )
+    if m_man:
+        val = Decimal(m_man.group(1).replace(",", ".")) * Decimal("10000")
+        return val.quantize(Decimal("1")), "JPY", m_man.group(0)
+
+    # 2. Vietnamese `triệu` / `tr` -> x 1,000,000 VND
+    m_tr = re.search(
+        r"(?<!\d)(\d+(?:[.,]\d+)?)\s*(?:triệu|tr)(?![a-zA-Z\u00C0-\u024F])",
+        text,
+        re.IGNORECASE,
+    )
+    if m_tr:
+        val = Decimal(m_tr.group(1).replace(",", ".")) * Decimal("1000000")
+        return val.quantize(Decimal("1")), "VND", m_tr.group(0)
+
+    # 3. Vietnamese `nghìn` / `ngàn` / `k` -> x 1,000 VND
+    m_k = re.search(
+        r"(?<!\d)(\d+(?:[.,]\d+)?)\s*(?:nghìn|ngàn|k)(?![a-zA-Z\u00C0-\u024F])",
+        text,
+        re.IGNORECASE,
+    )
+    if m_k:
+        val = Decimal(m_k.group(1).replace(",", ".")) * Decimal("1000")
+        return val.quantize(Decimal("1")), "VND", m_k.group(0)
+
+    # 4. Explicit JPY with dot or comma thousands: `1.200 yên`, `1,200 yen`, `¥1,200`, `1200円`
+    m_jpy_pre = re.search(
+        r"(?:¥|￥|jpy\s*)(\d{1,3}(?:[.,]\d{3})+|\d+)",
+        text,
+        re.IGNORECASE,
+    )
+    if m_jpy_pre:
+        cleaned = m_jpy_pre.group(1).replace(".", "").replace(",", "")
+        return Decimal(cleaned), "JPY", m_jpy_pre.group(0)
+
+    m_jpy_suf = re.search(
+        r"(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:円|yên|yen|jpy)(?![a-zA-Z\u00C0-\u024F])",
+        text,
+        re.IGNORECASE,
+    )
+    if m_jpy_suf:
+        cleaned = m_jpy_suf.group(1).replace(".", "").replace(",", "")
+        return Decimal(cleaned), "JPY", m_jpy_suf.group(0)
+
+    # 5. Explicit VND
+    m_vnd = re.search(
+        r"(?:₫\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,})\s*(?:vnđ|vnd|₫|đ)(?![a-zA-Z\u00C0-\u024F])",
+        text,
+        re.IGNORECASE,
+    )
+    if m_vnd:
+        cleaned = m_vnd.group(1).replace(".", "").replace(",", "")
+        return Decimal(cleaned), "VND", m_vnd.group(0)
+
+    # 6. Explicit USD
+    m_usd = re.search(
+        r"(?:\$|usd\s*)(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)",
+        text,
+        re.IGNORECASE,
+    )
+    if m_usd:
+        return Decimal(m_usd.group(1).replace(",", "")), "USD", m_usd.group(0)
+
+    # 7. Fallback standalone large integer (>= 100, excluding years 2020..2035 & day numbers)
+    for m_num in re.finditer(r"(?<!\d)(\d{1,3}(?:[.,]\d{3})+|\d{3,})(?!\d)", text):
+        raw = m_num.group(1)
+        cleaned = raw.replace(".", "").replace(",", "")
+        try:
+            d = Decimal(cleaned)
+        except InvalidOperation:
+            continue
+        if Decimal("2020") <= d <= Decimal("2035"):
+            continue
+        return d, default_currency, m_num.group(0)
+
+    return None, default_currency, ""
+
+
+def _month_bounds(year: int, month: int) -> tuple[str, str]:
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, 1).isoformat(), date(year, month, last_day).isoformat()
+
+
+def _detect_category_in_text(text: str) -> str | None:
+    low = text.lower()
+    for slug, keywords in _CAT_SYNONYMS:
+        if any(kw in low for kw in keywords):
+            return slug
+    return None
+
+
+def _extract_due_day(text: str) -> int | None:
+    m = re.search(r"(?:ngày|day|mùng|on\s+day)\s*(\d{1,2})\b", text, re.IGNORECASE)
+    if m:
+        day_val = int(m.group(1))
+        if 1 <= day_val <= 31:
+            return min(28, day_val)
+    return None
+
+
+def _extract_account_hint(text: str, accounts: list[dict[str, Any]]) -> str | None:
+    low = text.lower()
+    for acct in accounts:
+        name = str(acct.get("name") or "")
+        if name and name.lower() in low:
+            return name
+    for kw in ("paypay", "mufg", "smbc", "rakuten", "suica", "pasmo", "tpbank", "vcb", "cash"):
+        if kw in low:
+            return kw
+    return None
+
+
+def _mock_agent_router(prompt_text: str, meta: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic multi-turn, multi-tool CopilotRouterPlan for offline $0 tests."""
+    ctx, question = _extract_copilot_router_context(prompt_text)
+    anchor = ctx.get("temporal_anchor") or {}
+    accounts = ctx.get("accounts") or []
+    history = ctx.get("recent_history") or []
+    recent_tx_ids = ctx.get("recent_context_tx_ids") or []
+    locale = str(ctx.get("locale") or meta.get("locale") or "vi")
+    base_ccy = str(anchor.get("base_currency") or "JPY").upper()
+
+    today_str = str(anchor.get("today") or date.today().isoformat())
+    today_d = date.fromisoformat(today_str)
+    cur_start = str(anchor.get("current_month_start") or date(today_d.year, today_d.month, 1).isoformat())
+    cur_end = str(anchor.get("current_month_end") or today_str)
+    prev_start = str(anchor.get("previous_month_start") or cur_start)
+    prev_end = str(anchor.get("previous_month_end") or cur_end)
+
+    lower = question.lower().strip()
+    include_trip = any(
+        k in lower
+        for k in ("trip", "du lịch", "về vn", "việt nam", "vietnam", "tpbank", "vnd", "occasional")
+    )
+
+    # ------------------------------------------------------------------
+    # 1. WRITE INTENTS (Strict Propose-then-Confirm)
+    # ------------------------------------------------------------------
+    # 1a. update_budget_profile (income / payday / savings goal)
+    is_budget_update = any(
+        k in lower
+        for k in (
+            "mục tiêu tiết kiệm",
+            "savings target",
+            "savings goal",
+            "ngày nhận lương",
+            "payday",
+            "cập nhật lương",
+            "thu nhập hàng tháng",
+            "monthly income",
+            "set monthly income",
+            "update my budget",
+            "đổi ngày lương",
+        )
+    ) and any(
+        v in lower
+        for v in (
+            "đặt",
+            "cập nhật",
+            "đổi",
+            "sửa",
+            "thay đổi",
+            "chỉnh",
+            "set",
+            "update",
+            "change",
+            "tăng",
+            "giảm",
+        )
+    )
+    if is_budget_update:
+        intent_payload: dict[str, Any] = {"action_type": "update_budget_profile"}
+        # Extract payday if mentioned
+        pday = _extract_due_day(question)
+        if pday is not None and any(k in lower for k in ("lương", "payday", "chu kỳ")):
+            intent_payload["payday_day"] = pday
+        # Extract income and/or savings separately if both mentioned
+        inc_m = re.search(
+            r"(?:lương|thu nhập|income)[^0-9]{0,20}(\d+(?:[.,]\d+)?(?:\s*(?:man|vạn|万|triệu|tr|yên|yen|jpy|vnd|đ))?)",
+            question,
+            re.IGNORECASE,
+        )
+        if inc_m:
+            amt, _, _ = _parse_copilot_amount_currency(inc_m.group(1), default_currency=base_ccy)
+            if amt is not None:
+                intent_payload["monthly_income_base"] = str(amt)
+        sav_m = re.search(
+            r"(?:tiết kiệm|savings(?:\s+target|\s+goal)?)[^0-9]{0,20}(\d+(?:[.,]\d+)?(?:\s*(?:man|vạn|万|triệu|tr|yên|yen|jpy|vnd|đ))?)",
+            question,
+            re.IGNORECASE,
+        )
+        if sav_m:
+            amt, _, _ = _parse_copilot_amount_currency(sav_m.group(1), default_currency=base_ccy)
+            if amt is not None:
+                intent_payload["savings_goal_base"] = str(amt)
+        if (
+            "monthly_income_base" not in intent_payload
+            and "savings_goal_base" not in intent_payload
+            and "payday_day" not in intent_payload
+        ):
+            amt, _, _ = _parse_copilot_amount_currency(question, default_currency=base_ccy)
+            if amt is not None:
+                if "tiết kiệm" in lower or "saving" in lower:
+                    intent_payload["savings_goal_base"] = str(amt)
+                elif "lương" in lower or "income" in lower:
+                    intent_payload["monthly_income_base"] = str(amt)
+        return {
+            "mode": "propose_action",
+            "tool_calls": [],
+            "action_intent": intent_payload,
+            "reasoning": "mock_update_budget_profile",
+        }
+
+    # 1b. upsert_fixed_obligation (fixed bills / rent / internet / utilities)
+    is_obligation_action = any(
+        k in lower
+        for k in (
+            "chi cố định",
+            "khoản cố định",
+            "fixed bill",
+            "fixed obligation",
+            "recurring bill",
+            "tiền nhà",
+            "tiền thuê nhà",
+            "tiền điện",
+            "tiền mạng",
+            "internet",
+            "rent",
+        )
+    ) and any(
+        v in lower
+        for v in ("thêm", "tạo", "cập nhật", "đổi", "sửa", "add", "set", "update", "create", "ghi")
+    )
+    if is_obligation_action and not any(k in lower for k in ("giao dịch", "transaction")):
+        amt, ccy, span = _parse_copilot_amount_currency(question, default_currency=base_ccy)
+        due_day = _extract_due_day(question) or 25
+        cadence = "monthly"
+        if any(k in lower for k in ("mỗi tuần", "hàng tuần", "weekly")):
+            cadence = "weekly"
+        elif any(k in lower for k in ("mỗi năm", "hàng năm", "yearly", "annual")):
+            cadence = "yearly"
+        ob_name = "Fixed Bill"
+        for label_kw, clean_lbl in (
+            ("tiền nhà", "Tiền nhà"),
+            ("tiền thuê nhà", "Tiền nhà"),
+            ("rent", "Rent"),
+            ("tiền điện", "Tiền điện"),
+            ("internet", "Internet"),
+            ("tiền mạng", "Internet"),
+            ("tiền nước", "Tiền nước"),
+            ("bảo hiểm", "Bảo hiểm"),
+            ("gym", "Gym"),
+        ):
+            if label_kw in lower:
+                ob_name = clean_lbl
+                break
+        return {
+            "mode": "propose_action",
+            "tool_calls": [],
+            "action_intent": {
+                "action_type": "upsert_fixed_obligation",
+                "obligation_name": ob_name,
+                "amount": str(amt) if amt is not None else None,
+                "currency": ccy,
+                "cadence": cadence,
+                "due_day": due_day,
+            },
+            "reasoning": "mock_upsert_fixed_obligation",
+        }
+
+    # 1c. update_transaction
+    is_update_tx = any(
+        k in lower for k in ("giao dịch", "transaction", "khoản chi", "khoản ")
+    ) and any(
+        v in lower for v in ("sửa", "đổi", "chuyển", "cập nhật", "update", "change", "edit", "rename")
+    )
+    if is_update_tx:
+        new_cat: str | None = None
+        # Look for category after `sang` / `thành` / `to`
+        after_split = re.split(r"\b(?:sang|thành|to|into)\b", question, maxsplit=1, flags=re.IGNORECASE)
+        target_clause = after_split[1] if len(after_split) > 1 else question
+        new_cat = _detect_category_in_text(target_clause)
+
+        new_amt: Decimal | None = None
+        if len(after_split) > 1:
+            parsed_amt, _, _ = _parse_copilot_amount_currency(after_split[1], default_currency=base_ccy)
+            if parsed_amt is not None:
+                new_amt = parsed_amt
+
+        new_tx_type: str | None = None
+        if any(k in target_clause.lower() for k in ("chuyển khoản nội bộ", "internal transfer", "transfer")):
+            new_tx_type = "transfer"
+        elif any(k in target_clause.lower() for k in ("hoàn tiền", "refund")):
+            new_tx_type = "refund"
+        elif any(k in target_clause.lower() for k in ("thu nhập", "income")):
+            new_tx_type = "income"
+
+        # Extract search query from the left side of `sang`/`thành`/`to`
+        left_clause = after_split[0]
+        sq = re.sub(
+            r"\b(?:sửa|đổi|chuyển|cập nhật|update|change|edit|giao dịch|transaction|danh mục|category|giúp mình|cho mình|của|ở|tại|the|last|latest|gần nhất|mới nhất|đó|này)\b",
+            " ",
+            left_clause,
+            flags=re.IGNORECASE,
+        )
+        sq = re.sub(r"\s+", " ", sq).strip(" .,:-?!")
+        pick_latest = any(k in lower for k in ("gần nhất", "mới nhất", "latest", "last one"))
+        return {
+            "mode": "propose_action",
+            "tool_calls": [],
+            "action_intent": {
+                "action_type": "update_transaction",
+                "target_transaction_id": (
+                    recent_tx_ids[0] if (not sq and len(recent_tx_ids) == 1) else None
+                ),
+                "search_query": sq or None,
+                "pick_latest": pick_latest,
+                "new_category_slug": new_cat,
+                "new_tx_type": new_tx_type,
+                "new_amount": str(new_amt) if new_amt is not None else None,
+                "learn_merchant_memory": True,
+            },
+            "reasoning": "mock_update_transaction",
+        }
+
+    # 1d. log_transaction
+    is_log_tx = any(
+        k in lower
+        for k in (
+            "ghi giúp",
+            "ghi nhận",
+            "ghi chi",
+            "ghi lại",
+            "ghi giao dịch",
+            "thêm giao dịch",
+            "log ",
+            "record ",
+            "add expense",
+            "add transaction",
+            "vừa chi",
+            "vừa ăn",
+            "vừa mua",
+            "vừa trả",
+            "gửi về nhà",
+            "chuyển về nhà",
+        )
+    )
+    if is_log_tx:
+        amt, ccy, span = _parse_copilot_amount_currency(question, default_currency=base_ccy)
+        if amt is None:
+            return {
+                "mode": "clarify",
+                "tool_calls": [],
+                "clarifying_question": (
+                    "Khoản giao dịch này số tiền là bao nhiêu (Yên hay VND) để mình tạo thẻ xác nhận nhé?"
+                    if locale == "vi"
+                    else "What is the exact amount (JPY or VND) for this transaction?"
+                ),
+                "reasoning": "mock_log_missing_amount",
+            }
+        # Extract merchant cleanly after `ở` / `tại` / `at` / `from` or fallback cleaned text
+        merch_m = re.search(
+            r"\b(?:ở|tại|at|from)\s+([^\n,.;!?]+)",
+            question,
+            re.IGNORECASE,
+        )
+        if merch_m:
+            merchant = merch_m.group(1).strip()
+            merchant = re.sub(
+                r"\b(?:bằng|qua|via|using|with)\s+(?:paypay|mufg|smbc|rakuten|cash|tiền mặt|thẻ).*$",
+                "",
+                merchant,
+                flags=re.IGNORECASE,
+            ).strip(" .,:-")
+        else:
+            cleaned = question.replace(span, " ")
+            cleaned = re.sub(
+                r"\b(?:ghi giúp mình|ghi giúp|ghi nhận|ghi chi|ghi lại|ghi giao dịch|thêm giao dịch|log|record|add expense|add transaction|vừa chi|hôm nay|today|bằng|via)\b",
+                " ",
+                cleaned,
+                flags=re.IGNORECASE,
+            )
+            merchant = re.sub(r"\s+", " ", cleaned).strip(" .,:-") or "Manual Entry"
+        tx_type = "income" if any(k in lower for k in ("nhận lương", "thu nhập", "salary", "received")) else "expense"
+        cat_hint = _detect_category_in_text(question) or _infer_category_hint(question)
+        acct_hint = _extract_account_hint(question, accounts)
+        return {
+            "mode": "propose_action",
+            "tool_calls": [],
+            "action_intent": {
+                "action_type": "log_transaction",
+                "amount": str(amt),
+                "currency": ccy,
+                "merchant": merchant[:120],
+                "tx_type": tx_type,
+                "category_slug": cat_hint,
+                "account_name": acct_hint,
+            },
+            "reasoning": "mock_log_transaction",
+        }
+
+    # ------------------------------------------------------------------
+    # 2. MULTI-PERIOD COMPARISON (2 parallel get_spending_breakdown calls)
+    # ------------------------------------------------------------------
+    is_compare = any(
+        k in lower for k in ("so sánh", "compare", " vs ", "với tháng trước", "versus")
+    )
+    if is_compare:
+        # Check explicit numeric months e.g. "tháng 11 và tháng 12" / "tháng 11 vs tháng 12"
+        vn_months = [int(m) for m in re.findall(r"tháng\s*(\d{1,2})\b", lower) if 1 <= int(m) <= 12]
+        if len(vn_months) >= 2:
+            m1, m2 = vn_months[0], vn_months[1]
+            y1 = today_d.year - 1 if m1 > today_d.month and m2 <= today_d.month else today_d.year
+            y2 = today_d.year
+            s1, e1 = _month_bounds(y1, m1)
+            s2, e2 = _month_bounds(y2, m2)
+            return {
+                "mode": "read_tools",
+                "tool_calls": [
+                    {
+                        "tool_name": "get_spending_breakdown",
+                        "label": f"{y1:04d}-{m1:02d}",
+                        "args": {
+                            "start_date": s1,
+                            "end_date": e1,
+                            "group_by": "category",
+                            "include_trip_accounts": include_trip,
+                        },
+                    },
+                    {
+                        "tool_name": "get_spending_breakdown",
+                        "label": f"{y2:04d}-{m2:02d}",
+                        "args": {
+                            "start_date": s2,
+                            "end_date": e2,
+                            "group_by": "category",
+                            "include_trip_accounts": include_trip,
+                        },
+                    },
+                ],
+                "reasoning": "mock_compare_two_explicit_months",
+            }
+        return {
+            "mode": "read_tools",
+            "tool_calls": [
+                {
+                    "tool_name": "get_spending_breakdown",
+                    "label": str(anchor.get("previous_month") or "previous_month"),
+                    "args": {
+                        "start_date": prev_start,
+                        "end_date": prev_end,
+                        "group_by": "category",
+                        "include_trip_accounts": include_trip,
+                    },
+                },
+                {
+                    "tool_name": "get_spending_breakdown",
+                    "label": str(anchor.get("current_month") or "current_month"),
+                    "args": {
+                        "start_date": cur_start,
+                        "end_date": cur_end,
+                        "group_by": "category",
+                        "include_trip_accounts": include_trip,
+                    },
+                },
+            ],
+            "reasoning": "mock_compare_current_vs_previous_month",
+        }
+
+    # ------------------------------------------------------------------
+    # 3. MULTI-TURN FOLLOW-UP (inspect recent_history)
+    # ------------------------------------------------------------------
+    is_followup_prev_month = any(
+        k in lower
+        for k in (
+            "còn tháng trước",
+            "tháng trước thì sao",
+            "what about last month",
+            "and last month",
+            "how about last month",
+        )
+    )
+    if is_followup_prev_month:
+        return {
+            "mode": "read_tools",
+            "tool_calls": [
+                {
+                    "tool_name": "get_spending_breakdown",
+                    "label": str(anchor.get("previous_month") or "previous_month"),
+                    "args": {
+                        "start_date": prev_start,
+                        "end_date": prev_end,
+                        "group_by": "category",
+                        "include_trip_accounts": include_trip,
+                    },
+                }
+            ],
+            "reasoning": "mock_multi_turn_previous_month_followup",
+        }
+
+    if history and any(
+        k in lower for k in ("còn theo cửa hàng", "còn theo merchant", "what about by merchant")
     ):
         return {
-            "intent": "safe_to_spend",
-            "selected_tool": "calculate_safe_to_spend",
-            "tool_args": {},
-            "reasoning": "User asked for safe-to-spend balance",
+            "mode": "read_tools",
+            "tool_calls": [
+                {
+                    "tool_name": "get_spending_breakdown",
+                    "label": "current_month_by_merchant",
+                    "args": {
+                        "start_date": cur_start,
+                        "end_date": cur_end,
+                        "group_by": "merchant",
+                        "include_trip_accounts": include_trip,
+                    },
+                }
+            ],
+            "reasoning": "mock_multi_turn_merchant_followup",
         }
-    if any(k in lower for k in ("reconcile", "actual balance", "cash drift", "đối chiếu")):
+
+    # ------------------------------------------------------------------
+    # 4. READ TOOLS
+    # ------------------------------------------------------------------
+    # 4a. Safe-to-Spend
+    if any(
+        k in lower
+        for k in (
+            "safe to spend",
+            "safe-to-spend",
+            "left to spend",
+            "spend today",
+            "daily budget",
+            "chi tiêu an toàn",
+            "tiêu an toàn",
+            "an toàn",
+            "使えるお金",
+        )
+    ):
         return {
-            "intent": "reconcile_balance",
-            "selected_tool": "reconcile_account_balance",
-            "tool_args": {},
-            "reasoning": "User requested account balance reconciliation",
+            "mode": "read_tools",
+            "tool_calls": [
+                {
+                    "tool_name": "calculate_safe_to_spend",
+                    "label": "safe_to_spend",
+                    "args": {"as_of_date": today_str},
+                }
+            ],
+            "reasoning": "mock_safe_to_spend",
         }
-    if any(k in lower for k in ("subscription", "recurring", "ghost", "định kỳ", "サブスク")):
+
+    # 4b. Reconcile balance
+    if any(
+        k in lower
+        for k in ("reconcile", "actual balance", "cash drift", "unlogged cash", "đối chiếu số dư", "残高調整")
+    ):
+        r_args: dict[str, Any] = {}
+        u_m = re.search(
+            r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
+            question,
+            re.IGNORECASE,
+        )
+        if u_m:
+            r_args["account_id"] = u_m.group(0)
+        amt_m = re.search(r"(?:balance|to|is|=)\s*([0-9][0-9,\.]*)", lower)
+        if amt_m:
+            r_args["actual_balance"] = amt_m.group(1).replace(",", "")
         return {
-            "intent": "standard_analytics",
-            "selected_tool": "detect_recurring_subscriptions",
-            "tool_args": {"lookback_days": 120},
-            "reasoning": "User asked about recurring subscriptions",
+            "mode": "read_tools",
+            "tool_calls": [
+                {
+                    "tool_name": "reconcile_account_balance",
+                    "label": "reconcile",
+                    "args": r_args,
+                }
+            ],
+            "reasoning": "mock_reconcile_balance",
         }
-    if any(k in lower for k in ("anomal", "unusual", "spike", "bất thường")):
+
+    # 4c. Recurring Subscriptions
+    if any(
+        k in lower
+        for k in (
+            "subscription",
+            "recurring",
+            "ghost",
+            "renewal",
+            "định kỳ",
+            "gói đăng ký",
+            "tự trừ tiền",
+            "gia hạn",
+            "サブスク",
+            "固定費",
+        )
+    ):
         return {
-            "intent": "standard_analytics",
-            "selected_tool": "detect_spending_anomalies",
-            "tool_args": {"period_days": 30},
-            "reasoning": "User asked for spending anomaly detection",
+            "mode": "read_tools",
+            "tool_calls": [
+                {
+                    "tool_name": "detect_recurring_subscriptions",
+                    "label": "subscriptions",
+                    "args": {"lookback_days": 120},
+                }
+            ],
+            "reasoning": "mock_recurring_subscriptions",
         }
+
+    # 4d. Spending Anomalies
+    if any(k in lower for k in ("anomal", "unusual", "spike", "outlier", "bất thường", "異常")):
+        return {
+            "mode": "read_tools",
+            "tool_calls": [
+                {
+                    "tool_name": "detect_spending_anomalies",
+                    "label": "anomalies",
+                    "args": {
+                        "period_days": 30,
+                        "baseline_days": 90,
+                        "include_trip_accounts": include_trip,
+                    },
+                }
+            ],
+            "reasoning": "mock_spending_anomalies",
+        }
+
+    # 4e. Transaction Search
+    if any(
+        k in lower
+        for k in (
+            "tìm giao dịch",
+            "search transaction",
+            "find transaction",
+            "liệt kê giao dịch",
+            "các giao dịch ở",
+            "giao dịch ở",
+            "giao dịch tại",
+            "giao dịch gần đây",
+            "recent transactions",
+        )
+    ):
+        q_match = re.search(r"\b(?:ở|tại|at|for|merchant)\s+([^\n,.;!?]+)", question, re.IGNORECASE)
+        query_val = q_match.group(1).strip() if q_match else None
+        cat_val = _detect_category_in_text(question)
+        s_args: dict[str, Any] = {"limit": 15}
+        if query_val:
+            s_args["query"] = query_val
+        if cat_val and not query_val:
+            s_args["category_slug"] = cat_val
+        if "vnd" in lower:
+            s_args["currency"] = "VND"
+        elif "jpy" in lower or "yên" in lower:
+            s_args["currency"] = "JPY"
+        return {
+            "mode": "read_tools",
+            "tool_calls": [
+                {
+                    "tool_name": "search_transactions",
+                    "label": "search",
+                    "args": s_args,
+                }
+            ],
+            "reasoning": "mock_search_transactions",
+        }
+
+    # 4f. Ad-hoc SQL
+    if any(
+        k in lower
+        for k in (
+            "sql",
+            "query",
+            "top merchant",
+            "top 5",
+            "top 10",
+            "most expensive",
+            "largest transaction",
+            "average transaction",
+            "list my accounts",
+            "compare by currency",
+            "how many transactions",
+        )
+    ):
+        return {
+            "mode": "ad_hoc_sql",
+            "tool_calls": [],
+            "reasoning": "mock_ad_hoc_sql",
+        }
+
+    # 4g. Spending Breakdown
     if any(
         k in lower
         for k in (
             "spending",
             "spent",
+            "spend",
             "breakdown",
-            "how much",
-            "total",
             "expense",
+            "how much did i",
+            "total cost",
             "chi tiêu",
+            "đã tiêu",
+            "tiêu bao nhiêu",
+            "hết bao nhiêu",
             "支出",
+            "いくら使った",
         )
     ):
+        dates = re.findall(r"(\d{4}-\d{2}-\d{2})", question)
+        if len(dates) >= 2:
+            start_s, end_s = dates[0], dates[1]
+        elif "tháng trước" in lower or "last month" in lower:
+            start_s, end_s = prev_start, prev_end
+        elif "last 7" in lower or "this week" in lower or "tuần" in lower:
+            start_s = str(anchor.get("last_7_days_start") or (today_d - timedelta(days=6)).isoformat())
+            end_s = today_str
+        elif "last 90" in lower or "3 months" in lower:
+            start_s = (today_d - timedelta(days=89)).isoformat()
+            end_s = today_str
+        else:
+            # Check explicit single month name or `tháng N`
+            start_s, end_s = cur_start, cur_end
+            m_vn = re.search(r"tháng\s*(\d{1,2})\b", lower)
+            if m_vn and 1 <= int(m_vn.group(1)) <= 12:
+                mon = int(m_vn.group(1))
+                yr = today_d.year - 1 if mon > today_d.month else today_d.year
+                start_s, end_s = _month_bounds(yr, mon)
+                if yr == today_d.year and mon == today_d.month:
+                    end_s = today_str
+            else:
+                for m_name, mon in _MONTH_NAME_MAP.items():
+                    if re.search(rf"\b{m_name}\b", lower):
+                        yr = today_d.year - 1 if mon > today_d.month else today_d.year
+                        start_s, end_s = _month_bounds(yr, mon)
+                        if yr == today_d.year and mon == today_d.month:
+                            end_s = today_str
+                        break
+
+        group_by = "category"
+        if "merchant" in lower or "store" in lower or "shop" in lower or "cửa hàng" in lower:
+            group_by = "merchant"
+        elif "currency" in lower or "theo tiền" in lower:
+            group_by = "currency"
+        elif "day" in lower or "daily" in lower or "theo ngày" in lower:
+            group_by = "day"
+
+        currency_mode = "original" if "original currency" in lower else "base"
         return {
-            "intent": "standard_analytics",
-            "selected_tool": "get_spending_breakdown",
-            "tool_args": {"group_by": "category", "currency_mode": "base"},
-            "reasoning": "User asked for spending breakdown",
+            "mode": "read_tools",
+            "tool_calls": [
+                {
+                    "tool_name": "get_spending_breakdown",
+                    "label": f"{start_s}..{end_s}",
+                    "args": {
+                        "start_date": start_s,
+                        "end_date": end_s,
+                        "group_by": group_by,
+                        "currency_mode": currency_mode,
+                        "include_trip_accounts": include_trip,
+                    },
+                }
+            ],
+            "reasoning": "mock_spending_breakdown",
         }
+
+    # 5. Coaching / general personal finance advice (always backed by live snapshots!)
     return {
-        "intent": "ad_hoc_sql",
-        "selected_tool": None,
-        "tool_args": {},
-        "reasoning": "Ad-hoc analytical query routed to sandboxed Safe SQL",
+        "mode": "coaching",
+        "tool_calls": [],
+        "reasoning": "mock_coaching",
     }
+
+
+def _mock_agent_synthesizer(prompt_text: str, meta: dict[str, Any]) -> str:
+    """Grounded deterministic Tier 1 synthesizer response for offline $0 mode."""
+    marker = "GROUNDED_DATA_JSON:\n"
+    payload: dict[str, Any] = {}
+    if marker in prompt_text:
+        try:
+            payload = json.loads(prompt_text.split(marker, 1)[1].strip())
+        except json.JSONDecodeError:
+            payload = {}
+
+    locale = str(payload.get("locale") or meta.get("locale") or "vi")
+    tool_name = str(payload.get("selected_tool") or meta.get("selected_tool") or "")
+    intent = str(payload.get("intent") or meta.get("intent") or "")
+    tool_result = payload.get("tool_result") or {}
+    action_proposal = payload.get("action_proposal")
+    sql_rows = payload.get("sql_rows") or []
+    hints = payload.get("formatted_hints") or {}
+
+    if action_proposal:
+        title = str(action_proposal.get("title") or "")
+        before_tot = hints.get("safe_to_spend_before_total_fmt", "")
+        after_tot = hints.get("safe_to_spend_after_total_fmt", "")
+        before_day = hints.get("safe_to_spend_before_daily_fmt", "")
+        after_day = hints.get("safe_to_spend_after_daily_fmt", "")
+        if locale == "vi":
+            return (
+                f"Mình đã chuẩn bị thẻ xác nhận cho **{title}**.\n"
+                f"- Tác động Safe-to-Spend: {before_tot} → {after_tot} "
+                f"({before_day}/ngày → {after_day}/ngày).\n"
+                "Dữ liệu chưa thay đổi — bạn kiểm tra và bấm **Xác nhận** bên dưới nhé."
+            )
+        if locale == "ja":
+            return (
+                f"**{title}**の確認カードを作成しました。\n"
+                f"- Safe-to-Spend：{before_tot} → {after_tot}（{before_day}/日 → {after_day}/日）。\n"
+                "下の**確認**ボタンを押すまで保存されません。"
+            )
+        return (
+            f"I prepared an action card for **{title}**.\n"
+            f"- Safe-to-Spend impact: {before_tot} → {after_tot} "
+            f"({before_day}/day → {after_day}/day).\n"
+            "No changes have been saved yet — tap **Confirm** below to apply."
+        )
+
+    if tool_name == "calculate_safe_to_spend" and tool_result:
+        daily_fmt = hints.get("safe_to_spend_daily_fmt", "")
+        total_fmt = hints.get("safe_to_spend_total_fmt", "")
+        weekly_fmt = hints.get("safe_to_spend_weekly_fmt", "")
+        liquid_fmt = hints.get("liquid_balance_base_fmt", "")
+        ob_fmt = hints.get("upcoming_obligations_base_fmt", "")
+        sav_fmt = hints.get("monthly_savings_target_base_fmt", "")
+        days_rem = tool_result.get("days_remaining", 0)
+        b_mode = str(tool_result.get("budget_mode") or "liquid_balance")
+        inc_fmt = hints.get("monthly_income_base_fmt", "")
+        var_fmt = hints.get("cycle_variable_spent_base_fmt", "")
+        if b_mode == "paycheck_cycle":
+            if locale == "vi":
+                return (
+                    f"Hôm nay bạn có thể tiêu an toàn {daily_fmt}/ngày "
+                    f"(tổng còn {total_fmt} cho {days_rem} ngày còn lại, khoảng {weekly_fmt}/tuần). "
+                    f"Dựa trên thu nhập {inc_fmt}, trừ {ob_fmt} chi cố định, {sav_fmt} tiết kiệm và {var_fmt} đã chi."
+                )
+            if locale == "ja":
+                return (
+                    f"残り{days_rem}日間で使える金額は合計{total_fmt}"
+                    f"（1日あたり{daily_fmt}、週あたり{weekly_fmt}）です。"
+                )
+            return (
+                f"You can safely spend {daily_fmt}/day ({total_fmt} left for the remaining "
+                f"{days_rem} days, or {weekly_fmt}/week) from {inc_fmt} income minus {ob_fmt} "
+                f"bills, {sav_fmt} savings, and {var_fmt} variable spend."
+            )
+        if locale == "vi":
+            return (
+                f"Hôm nay bạn có thể tiêu an toàn {daily_fmt}/ngày "
+                f"(tổng còn {total_fmt} cho {days_rem} ngày còn lại, khoảng {weekly_fmt}/tuần). "
+                f"Tính từ {liquid_fmt} khả dụng, trừ {ob_fmt} hóa đơn sắp tới và {sav_fmt} mục tiêu tiết kiệm."
+            )
+        if locale == "ja":
+            return (
+                f"残り{days_rem}日間で安心して使える金額は合計{total_fmt}"
+                f"（1日あたり{daily_fmt}、週あたり{weekly_fmt}）です。"
+            )
+        return (
+            f"You can safely spend {daily_fmt}/day ({total_fmt} left for the remaining "
+            f"{days_rem} days, or {weekly_fmt}/week), based on {liquid_fmt} available minus "
+            f"{ob_fmt} in upcoming bills and {sav_fmt} for your savings goal."
+        )
+
+    if tool_name == "get_spending_breakdown" and tool_result:
+        net_fmt = hints.get("total_net_spending_fmt", "")
+        tx_cnt = tool_result.get("transaction_count", 0)
+        top_b = hints.get("top_buckets") or []
+        lines = [f"- {b['label']}: {b['amount_fmt']} ({b['share_pct_fmt']})" for b in top_b]
+        if locale == "vi":
+            if lines:
+                return (
+                    f"Từ {tool_result['start_date']} đến {tool_result['end_date']}, "
+                    f"bạn đã chi tổng cộng {net_fmt} qua {tx_cnt} giao dịch:\n" + "\n".join(lines)
+                )
+            return (
+                f"Từ {tool_result['start_date']} đến {tool_result['end_date']}, "
+                f"chưa có khoản chi nào ({net_fmt})."
+            )
+        if locale == "ja":
+            if lines:
+                return (
+                    f"{tool_result['start_date']}〜{tool_result['end_date']}の支出合計は"
+                    f"{net_fmt}（{tx_cnt}件）です：\n" + "\n".join(lines)
+                )
+            return f"{tool_result['start_date']}〜{tool_result['end_date']}の支出はありません（{net_fmt}）。"
+        if lines:
+            return (
+                f"You spent {net_fmt} across {tx_cnt} transactions from "
+                f"{tool_result['start_date']} to {tool_result['end_date']}:\n" + "\n".join(lines)
+            )
+        return (
+            f"No spending was recorded from {tool_result['start_date']} to "
+            f"{tool_result['end_date']} ({net_fmt})."
+        )
+
+    if tool_name == "compare_spending_periods" and "comparison_delta" in tool_result:
+        delta = tool_result["comparison_delta"]
+        cur_p = delta["current_period"]
+        base_p = delta["baseline_period"]
+        cur_fmt = hints.get("current_total_fmt", "")
+        base_fmt = hints.get("baseline_total_fmt", "")
+        diff_fmt = hints.get("diff_amount_fmt", "")
+        pct_fmt = hints.get("diff_pct_fmt")
+        pct_part = f" ({pct_fmt})" if pct_fmt else ""
+        cat_lines = [
+            f"- {c['label']}: {c['baseline_fmt']} → {c['current_fmt']} ({c['diff_fmt']})"
+            for c in (hints.get("top_category_deltas") or [])[:3]
+        ]
+        if locale == "vi":
+            dir_vi = (
+                "tăng"
+                if delta["direction"] == "higher"
+                else ("giảm" if delta["direction"] == "lower" else "không đổi")
+            )
+            head = (
+                f"So sánh kỳ {cur_p['start_date']}–{cur_p['end_date']} ({cur_fmt}) "
+                f"với kỳ {base_p['start_date']}–{base_p['end_date']} ({base_fmt}): "
+                f"tổng chi {dir_vi} {diff_fmt}{pct_part}."
+            )
+            return f"{head}\n" + "\n".join(cat_lines) if cat_lines else head
+        dir_en = (
+            "up"
+            if delta["direction"] == "higher"
+            else ("down" if delta["direction"] == "lower" else "flat at")
+        )
+        head = (
+            f"Comparing {cur_p['start_date']}–{cur_p['end_date']} ({cur_fmt}) vs "
+            f"{base_p['start_date']}–{base_p['end_date']} ({base_fmt}): "
+            f"spending is {dir_en} {diff_fmt}{pct_part}."
+        )
+        return f"{head}\n" + "\n".join(cat_lines) if cat_lines else head
+
+    if tool_name == "search_transactions":
+        items = hints.get("items_fmt") or []
+        if not items:
+            return (
+                "Không tìm thấy giao dịch nào khớp."
+                if locale == "vi"
+                else "No matching transactions were found."
+            )
+        lines = [
+            f"- {it['date']} · {it['merchant']} · {it['amount_fmt']} ({it['category']})"
+            for it in items[:8]
+        ]
+        if locale == "vi":
+            return f"Tìm thấy {tool_result.get('total_matched', len(items))} giao dịch:\n" + "\n".join(lines)
+        return f"Found {tool_result.get('total_matched', len(items))} transaction(s):\n" + "\n".join(lines)
+
+    if tool_name == "detect_recurring_subscriptions":
+        subs = hints.get("subscriptions_fmt") or []
+        monthly_fmt = hints.get("total_monthly_fmt", "")
+        upcoming_cnt = len(tool_result.get("upcoming_within_3_days") or [])
+        if not subs:
+            return (
+                "Chưa phát hiện gói đăng ký định kỳ nào gần đây."
+                if locale == "vi"
+                else "No recurring subscriptions were detected recently."
+            )
+        lines = [f"- {s['merchant']}: {s['amount_fmt']}/{s['cadence']}" for s in subs[:5]]
+        if locale == "vi":
+            return (
+                f"Phát hiện {len(subs)} khoản định kỳ (~{monthly_fmt}/tháng):\n"
+                + "\n".join(lines)
+                + f"\nCó {upcoming_cnt} khoản sắp đến hạn trong 3 ngày tới."
+            )
+        return (
+            f"Detected {len(subs)} recurring subscription(s) (~{monthly_fmt}/month):\n"
+            + "\n".join(lines)
+            + f"\n{upcoming_cnt} renewal(s) due within 3 days."
+        )
+
+    if tool_name == "detect_spending_anomalies":
+        anoms = hints.get("anomalies_fmt") or []
+        if not anoms:
+            return (
+                "Chi tiêu gần đây của bạn ổn định, chưa có khoản nào bất thường."
+                if locale == "vi"
+                else "Your recent spending is steady with no unusual spikes."
+            )
+        lines = [
+            f"- {a['label']}: {a['current_fmt']} ({a['ratio']}× mức thường {a['baseline_fmt']})"
+            if locale == "vi"
+            else f"- {a['label']}: {a['current_fmt']} ({a['ratio']}× usual {a['baseline_fmt']})"
+            for a in anoms[:4]
+        ]
+        if locale == "vi":
+            return f"Phát hiện {len(anoms)} khoản tăng bất thường:\n" + "\n".join(lines)
+        return f"Spotted {len(anoms)} spending spike(s):\n" + "\n".join(lines)
+
+    if tool_name == "reconcile_account_balance" and tool_result:
+        acct = tool_result.get("account_name", "")
+        actual_fmt = hints.get("actual_fmt", "")
+        drift_fmt = hints.get("drift_fmt", "")
+        if locale == "vi":
+            return f"Đã đối chiếu số dư {acct} thành {actual_fmt} (chênh lệch {drift_fmt})."
+        return f"Updated {acct} balance to {actual_fmt} (difference {drift_fmt})."
+
+    if intent == "coaching" or tool_name == "coaching_snapshot":
+        multi = hints.get("multi_tool_hints") or []
+        sts_h = next((m["hints"] for m in multi if m.get("tool_name") == "calculate_safe_to_spend"), {})
+        brk_h = next((m["hints"] for m in multi if m.get("tool_name") == "get_spending_breakdown"), {})
+        parts: list[str] = []
+        if sts_h.get("safe_to_spend_daily_fmt"):
+            if locale == "vi":
+                parts.append(
+                    f"Hiện bạn còn {sts_h.get('safe_to_spend_total_fmt')} tiêu an toàn "
+                    f"(~{sts_h.get('safe_to_spend_daily_fmt')}/ngày) sau khi giữ lại "
+                    f"{sts_h.get('monthly_savings_target_base_fmt')} tiết kiệm."
+                )
+            else:
+                parts.append(
+                    f"You currently have {sts_h.get('safe_to_spend_total_fmt')} safe to spend "
+                    f"(~{sts_h.get('safe_to_spend_daily_fmt')}/day) after setting aside "
+                    f"{sts_h.get('monthly_savings_target_base_fmt')} for savings."
+                )
+        top_b = brk_h.get("top_buckets") or []
+        if top_b:
+            b0 = top_b[0]
+            if locale == "vi":
+                parts.append(
+                    f"- Nhóm chi lớn nhất tháng này là {b0['label']} ({b0['amount_fmt']}, {b0['share_pct_fmt']}). "
+                    "Bạn có thể giữ nhịp chi ở nhóm này nhẹ hơn một chút để tăng dư địa cuối tháng."
+                )
+            else:
+                parts.append(
+                    f"- Your top spending category this month is {b0['label']} ({b0['amount_fmt']}, {b0['share_pct_fmt']}). "
+                    "Moderating this category is the fastest lever to boost your monthly savings."
+                )
+        if parts:
+            return "\n".join(parts)
+
+    if sql_rows:
+        previews = hints.get("sql_previews") or []
+        lines = [f"- {p}" for p in previews[:5]]
+        if locale == "vi":
+            return f"Mình tìm thấy {len(sql_rows)} kết quả từ sổ chi tiêu:\n" + "\n".join(lines)
+        return f"Here are the {len(sql_rows)} matching result(s):\n" + "\n".join(lines)
+
+    return ""
+
+
+def _mock_transcribe_agent_voice(
+    user_text: str,
+    _meta: dict[str, Any],
+    embedded_payload: dict[str, Any] | None,
+) -> str:
+    if isinstance(embedded_payload, dict) and embedded_payload.get("transcript"):
+        return str(embedded_payload["transcript"])
+    cleaned = _extract_untrusted_payload(user_text).strip()
+    if cleaned and "transcribe" not in cleaned.lower():
+        return cleaned
+    return "Hôm nay tiêu an toàn được bao nhiêu?"
 
 
 def _mock_generate_safe_sql(prompt_text: str, _meta: dict[str, Any]) -> dict[str, Any]:

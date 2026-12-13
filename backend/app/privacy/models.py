@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 class PrivacyAction(StrEnum):
     PASS = "pass"
     DROP_OTP = "drop_otp"
+    DROP_NON_TX = "drop_non_tx"
     GMAIL_VERIFY = "gmail_verify"
 
 

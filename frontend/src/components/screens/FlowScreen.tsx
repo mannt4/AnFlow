@@ -2,8 +2,11 @@
 
 import React, { useMemo, useState } from "react";
 import {
+  AlertCircle,
   ArrowLeftRight,
   Briefcase,
+  ChevronDown,
+  ChevronUp,
   CircleHelp,
   Home,
   HeartPulse,
@@ -11,6 +14,7 @@ import {
   Layers,
   Mic,
   PenLine,
+  Plane,
   Repeat,
   Scale,
   ShoppingBag,
@@ -18,6 +22,7 @@ import {
   Sparkles,
   Store,
   Train,
+  TrendingUp,
   Users,
   Utensils,
   X,
@@ -26,8 +31,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { QuickOnboardingCard } from "@/components/onboarding/QuickOnboardingCard";
-import { PwaInstallBanner } from "@/components/onboarding/PwaInstallBanner";
-import { AutoForwardNudgeCard } from "@/components/onboarding/AutoForwardNudgeCard";
+import { OnboardingChecklistCard } from "@/components/onboarding/OnboardingChecklistCard";
 import {
   convertCurrencyDisplay,
   formatChannelTag,
@@ -38,12 +42,15 @@ import {
   toNumeric,
 } from "@/lib/format";
 import {
+  localizeAccountType,
   localizeMerchantName,
+  localizeUsageMode,
   resolveCategoryLabel,
   useI18n,
 } from "@/lib/i18n";
 import type {
   AccountItem,
+  AuthTokenResponse,
   CategoryItem,
   OnboardingResponse,
   ProactiveAlertItem,
@@ -64,10 +71,9 @@ interface FlowScreenProps {
   alerts: ProactiveAlertItem[];
   baseCurrency: string;
   jpyToVndRate: number;
-  onOnboardingCompleted: (
-    res: OnboardingResponse,
-    nextAction: "screenshot" | "voice" | "skip"
-  ) => void;
+  hasPostOnboardingCapture: boolean;
+  onOnboardingCompleted: (res: OnboardingResponse) => void;
+  onSwitchExistingAccount: (auth: AuthTokenResponse, importedCount: number) => void;
   onOpenReconcile: () => void;
   onOpenQuickCapture: (focus?: "screenshot" | "text") => void;
   onOpenVoiceSheet: () => void;
@@ -127,7 +133,9 @@ export function FlowScreen({
   alerts,
   baseCurrency,
   jpyToVndRate,
+  hasPostOnboardingCapture,
   onOnboardingCompleted,
+  onSwitchExistingAccount,
   onOpenReconcile,
   onOpenQuickCapture,
   onOpenVoiceSheet,
@@ -139,6 +147,7 @@ export function FlowScreen({
 }: FlowScreenProps) {
   const { lang, pick } = useI18n();
   const [filter, setFilter] = useState<FeedFilter>("ALL");
+  const [showQuietOccasional, setShowQuietOccasional] = useState(false);
 
   const showOnboarding =
     !isSandbox &&
@@ -149,6 +158,54 @@ export function FlowScreen({
     () => transactions.filter((tx) => tx.status !== "merged_duplicate"),
     [transactions]
   );
+
+  // Separate daily/active accounts from quiet `occasional_trip` accounts (e.g., TPBank while in JP)
+  const walletGroups = useMemo(() => {
+    const cycleStart = safeToSpend?.cycle_start_date;
+    const cycleEnd = safeToSpend?.cycle_end_date;
+    const activeAccountIdsInCycle = new Set<string>();
+    const activeCurrenciesInCycle = new Set<string>();
+
+    for (const tx of visibleTransactions) {
+      const localDay = getLocalDateKey(tx.occurred_at, user.timezone);
+      const inCycle =
+        (!cycleStart || localDay >= cycleStart) && (!cycleEnd || localDay <= cycleEnd);
+      if (inCycle) {
+        if (tx.account_id) activeAccountIdsInCycle.add(tx.account_id);
+        activeCurrenciesInCycle.add(tx.currency_original.toUpperCase());
+      }
+    }
+
+    const accountModesSetting =
+      (user.settings_json?.account_modes as Record<string, string> | undefined) ?? {};
+
+    const primaryAccounts: AccountItem[] = [];
+    const quietOccasionalAccounts: AccountItem[] = [];
+    const savingsAccounts: AccountItem[] = [];
+
+    for (const acct of accounts) {
+      const mode = acct.usage_mode || accountModesSetting[acct.id] || "daily";
+      if (mode === "savings_investment") {
+        savingsAccounts.push(acct);
+        continue;
+      }
+      if (mode === "occasional_trip") {
+        const hasCycleActivity =
+          activeAccountIdsInCycle.has(acct.id) ||
+          (acct.currency.toUpperCase() !== baseCurrency.toUpperCase() &&
+            activeCurrenciesInCycle.has(acct.currency.toUpperCase()));
+        if (hasCycleActivity) {
+          primaryAccounts.push(acct);
+        } else {
+          quietOccasionalAccounts.push(acct);
+        }
+        continue;
+      }
+      primaryAccounts.push(acct);
+    }
+
+    return { primaryAccounts, quietOccasionalAccounts, savingsAccounts };
+  }, [accounts, visibleTransactions, safeToSpend, user.timezone, user.settings_json, baseCurrency]);
 
   const filteredTx = useMemo(() => {
     return visibleTransactions.filter((tx) => {
@@ -180,19 +237,33 @@ export function FlowScreen({
     return groups;
   }, [filteredTx, user.timezone, lang]);
 
+  const isPaycheckCycle = safeToSpend?.budget_mode === "paycheck_cycle";
+  const monthlyIncome = toNumeric(safeToSpend?.monthly_income_base);
   const liquid = toNumeric(safeToSpend?.liquid_balance_base);
+  const fixedBills = toNumeric(
+    safeToSpend?.total_cycle_fixed_obligations_base ?? safeToSpend?.upcoming_obligations_base
+  );
   const upcoming = toNumeric(safeToSpend?.upcoming_obligations_base);
   const savings = toNumeric(safeToSpend?.monthly_savings_target_base);
+  const cycleVarSpent = toNumeric(safeToSpend?.cycle_variable_spent_base);
   const safeTotal = toNumeric(safeToSpend?.safe_to_spend_total);
   const safeDaily = toNumeric(safeToSpend?.safe_to_spend_daily);
   const safeWeekly = toNumeric(safeToSpend?.safe_to_spend_weekly);
+  const cashBufferWarning = Boolean(safeToSpend?.cash_buffer_warning);
   const needsWalletBalance =
-    accounts.length === 0 && liquid === 0 && upcoming === 0 && savings === 0;
+    !isPaycheckCycle &&
+    accounts.length === 0 &&
+    liquid === 0 &&
+    upcoming === 0 &&
+    savings === 0;
   const isTight = !needsWalletBalance && safeTotal <= 0;
 
-  const denom = Math.max(liquid, upcoming + savings + Math.max(safeTotal, 0), 1);
+  const denom = isPaycheckCycle
+    ? Math.max(monthlyIncome, fixedBills + savings + cycleVarSpent + Math.max(safeTotal, 0), 1)
+    : Math.max(liquid, upcoming + savings + Math.max(safeTotal, 0), 1);
   const safePct = Math.max(0, Math.min(100, (Math.max(safeTotal, 0) / denom) * 100));
-  const upcomingPct = Math.max(0, Math.min(100 - safePct, (upcoming / denom) * 100));
+  const barMidVal = isPaycheckCycle ? fixedBills + cycleVarSpent : upcoming;
+  const upcomingPct = Math.max(0, Math.min(100 - safePct, (barMidVal / denom) * 100));
   const savingsPct = Math.max(0, Math.min(100 - safePct - upcomingPct, (savings / denom) * 100));
 
   const primaryAlert = alerts[0] ?? null;
@@ -228,20 +299,18 @@ export function FlowScreen({
       <div className="space-y-5">
         <QuickOnboardingCard
           token={token}
+          user={user}
           initialBaseCurrency={baseCurrency}
           jpyToVndRate={jpyToVndRate}
           onCompleted={onOnboardingCompleted}
+          onSwitchExistingAccount={onSwitchExistingAccount}
           onToast={onToast}
         />
       </div>
     );
   }
 
-  const showPwaHint = !isSandbox;
-  const showAutoForwardNudge =
-    !isSandbox &&
-    visibleTransactions.length >= 1 &&
-    user.gmail_forward_status !== "verified";
+  const showPostOnboardingChecklist = !isSandbox;
 
   const filterLabels: Record<FeedFilter, string> = {
     ALL: pick("Tất cả", "All"),
@@ -313,10 +382,15 @@ export function FlowScreen({
                 : formatMoney(0, baseCurrency)}
             </p>
             <p className="text-xs text-[var(--fg-muted)]">
-              {pick(
-                "Tiền đang có − Hóa đơn sắp tới − Tiết kiệm",
-                "Available money − Upcoming bills − Savings goal"
-              )}
+              {isPaycheckCycle
+                ? pick(
+                    "Thu nhập − Cố định − Tiết kiệm − Đã chi",
+                    "Income − Fixed bills − Savings − Spent"
+                  )
+                : pick(
+                    "Tiền đang có − Hóa đơn sắp tới − Tiết kiệm",
+                    "Available money − Upcoming bills − Savings goal"
+                  )}
             </p>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-xs text-[var(--fg-secondary)]">
               <span className="money-num">
@@ -328,7 +402,11 @@ export function FlowScreen({
                 <span className="money-num font-medium text-[var(--fg-primary)]">
                   {formatMoney(safeTotal, baseCurrency)}
                 </span>
-                <span>{pick("còn lại tháng này", "left this month")}</span>
+                <span>
+                  {isPaycheckCycle
+                    ? pick("còn lại chu kỳ này", "left this cycle")
+                    : pick("còn lại tháng này", "left this month")}
+                </span>
               </span>
             </div>
           </div>
@@ -350,32 +428,88 @@ export function FlowScreen({
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div className="min-w-0">
-                <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
-                  {pick("Đang có", "Available")}
-                </p>
-                <p className="money-num mt-0.5 text-xs font-semibold text-[var(--fg-primary)]">
-                  {formatMoney(liquid, baseCurrency, { compact: true })}
-                </p>
+            {isPaycheckCycle ? (
+              <div
+                data-testid="paycheck-cycle-breakdown"
+                className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+                    {pick("Thu nhập", "Income")}
+                  </p>
+                  <p className="money-num mt-0.5 text-xs font-semibold text-[var(--fg-primary)]">
+                    {formatMoney(monthlyIncome, baseCurrency, { compact: true })}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+                    {pick("Cố định", "Fixed bills")}
+                  </p>
+                  <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
+                    {formatMoney(fixedBills, baseCurrency, { compact: true })}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+                    {pick("Tiết kiệm", "Savings")}
+                  </p>
+                  <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
+                    {formatMoney(savings, baseCurrency, { compact: true })}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+                    {pick("Đã chi", "Spent")}
+                  </p>
+                  <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
+                    {formatMoney(cycleVarSpent, baseCurrency, { compact: true })}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
-                  {pick("Hóa đơn tới", "Upcoming bills")}
-                </p>
-                <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
-                  {formatMoney(upcoming, baseCurrency, { compact: true })}
-                </p>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+                    {pick("Đang có", "Available")}
+                  </p>
+                  <p className="money-num mt-0.5 text-xs font-semibold text-[var(--fg-primary)]">
+                    {formatMoney(liquid, baseCurrency, { compact: true })}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+                    {pick("Hóa đơn tới", "Upcoming bills")}
+                  </p>
+                  <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
+                    {formatMoney(upcoming, baseCurrency, { compact: true })}
+                  </p>
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+                    {pick("Tiết kiệm", "Savings goal")}
+                  </p>
+                  <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
+                    {formatMoney(savings, baseCurrency, { compact: true })}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
-                  {pick("Tiết kiệm", "Savings goal")}
-                </p>
-                <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
-                  {formatMoney(savings, baseCurrency, { compact: true })}
-                </p>
+            )}
+
+            {/* Calm Amber Cash Buffer Notice (never scary red) */}
+            {cashBufferWarning && (
+              <div
+                data-testid="cash-buffer-warning"
+                className="flex items-start gap-2 rounded-[10px] border border-[var(--accent-warn)]/35 bg-[var(--accent-warn-soft)] px-3 py-2 text-[11px] leading-relaxed text-[var(--accent-warn)]"
+              >
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {pick(
+                    `Số dư ví hiện tại (${formatMoney(liquid, baseCurrency)}) đang thấp hơn hạn mức chu kỳ — hãy kiểm tra số dư ví khi cần nhé.`,
+                    `Tracked wallet balance (${formatMoney(liquid, baseCurrency)}) is below your cycle limit — check wallet balances if needed.`
+                  )}
+                </span>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Footer FX rate + Single clean Update Balance button */}
@@ -398,15 +532,117 @@ export function FlowScreen({
         </div>
       </section>
 
-      {/* Post-Onboarding Dismissible PWA Install Hint Banner */}
-      {showPwaHint && <PwaInstallBanner />}
-
-      {/* Progressive Auto-Forward Nudge (ONLY after >= 1 transaction logged, never Day 1) */}
-      {showAutoForwardNudge && (
-        <AutoForwardNudgeCard
-          userId={user.id}
+      {/* Unified 1-Tap Dismissible Post-Onboarding Checklist */}
+      {showPostOnboardingChecklist && (
+        <OnboardingChecklistCard
+          user={user}
+          accounts={accounts}
+          hasPostOnboardingCapture={hasPostOnboardingCapture}
+          onOpenQuickCapture={() => onOpenQuickCapture("text")}
           onOpenAutoForward={onOpenAutoForward}
         />
+      )}
+
+      {/* Calm Accounts Strip with 1-Tap Collapsible `occasional_trip` Secondary Wallets */}
+      {(walletGroups.quietOccasionalAccounts.length > 0 ||
+        walletGroups.savingsAccounts.length > 0) && (
+        <section
+          aria-label={pick("Tài khoản & Ví", "Wallets & Accounts")}
+          data-testid="flow-wallets-section"
+          className="space-y-2"
+        >
+          {walletGroups.primaryAccounts.length > 0 && (
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
+              {walletGroups.primaryAccounts.map((acct) => (
+                <div
+                  key={acct.id}
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs"
+                >
+                  <span className="font-medium text-[var(--fg-primary)]">{acct.name}</span>
+                  <span className="money-num text-[var(--fg-secondary)]">
+                    {formatMoney(acct.current_balance, acct.currency, { compact: true })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {walletGroups.quietOccasionalAccounts.length > 0 && (
+            <div
+              data-testid="occasional-wallets-foldout"
+              className="overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+            >
+              <button
+                type="button"
+                onClick={() => setShowQuietOccasional((prev) => !prev)}
+                aria-expanded={showQuietOccasional}
+                data-testid="toggle-occasional-wallets-btn"
+                className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-elevated)]"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <Plane className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
+                  <span className="truncate text-xs font-medium text-[var(--fg-secondary)]">
+                    {pick(
+                      `Ví phụ / Khi về VN (${walletGroups.quietOccasionalAccounts.length})`,
+                      `Trip & Secondary Wallets (${walletGroups.quietOccasionalAccounts.length})`
+                    )}
+                    <span className="ml-1.5 text-[var(--fg-muted)]">
+                      · {walletGroups.quietOccasionalAccounts.map((a) => a.name).join(", ")}
+                    </span>
+                  </span>
+                </div>
+                {showQuietOccasional ? (
+                  <ChevronUp className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0 text-[var(--fg-muted)]" />
+                )}
+              </button>
+
+              {showQuietOccasional && (
+                <div className="divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]">
+                  {walletGroups.quietOccasionalAccounts.map((acct) => (
+                    <div
+                      key={acct.id}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-[var(--fg-primary)]">
+                          {acct.name}
+                        </p>
+                        <p className="text-[11px] text-[var(--fg-muted)]">
+                          {localizeAccountType(acct.account_type, lang)} ·{" "}
+                          {pick("Không có giao dịch chu kỳ này", "Quiet this cycle")}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="money-num font-medium text-[var(--fg-primary)]">
+                          {formatMoney(acct.current_balance, acct.currency)}
+                        </p>
+                        <p className="text-[10px] text-[var(--fg-muted)]">
+                          {localizeUsageMode(acct.usage_mode, lang)}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {walletGroups.savingsAccounts.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {walletGroups.savingsAccounts.map((acct) => (
+                <span
+                  key={acct.id}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[var(--accent-safe)]/30 bg-[var(--accent-safe-soft)] px-2.5 text-[11px] font-medium text-[var(--accent-safe)]"
+                >
+                  <TrendingUp className="h-3 w-3 shrink-0" />
+                  <span>{acct.name}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       {/* Compact Proactive Renewal Banner (no awkward wrapping on 390px) */}

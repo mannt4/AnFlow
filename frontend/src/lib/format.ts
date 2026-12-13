@@ -255,6 +255,9 @@ export function formatCategoryName(
     internal_transfer: "Chuyển khoản nội bộ",
     card_repayment: "Thanh toán thẻ tín dụng",
     balance_adjustment: "Điều chỉnh số dư",
+    investment_savings: "Đầu tư & Tiết kiệm",
+    ewallet_topup: "Nạp ví điện tử",
+    p2p_settlement: "Chuyển khoản bạn bè",
   };
   const enMap: Record<string, string> = {
     food_dining: "Food & Dining",
@@ -279,6 +282,9 @@ export function formatCategoryName(
     internal_transfer: "Internal Transfer",
     card_repayment: "Credit Card Payment",
     balance_adjustment: "Balance Adjustment",
+    investment_savings: "Investment & Savings",
+    ewallet_topup: "E-wallet Top-up",
+    p2p_settlement: "P2P Settlement",
   };
   const key = slug.trim().toLowerCase();
   return (lang === "vi" ? viMap[key] : enMap[key]) ?? slug.replace(/_/g, " ");

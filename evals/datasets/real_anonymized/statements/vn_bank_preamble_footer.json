@@ -1,0 +1,35 @@
+{
+  "fixture_id": "vn_bank_preamble_footer",
+  "file": "vn_bank_preamble_footer.xlsx",
+  "encoding": "xlsx",
+  "currency_hint": "VND",
+  "expected_transactions": [
+    {
+      "occurred_date": "2026-10-05",
+      "merchant_keywords": [
+        "Cấp nước TP.HCM"
+      ],
+      "amount": "320000",
+      "currency": "VND",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-10-06",
+      "merchant_keywords": [
+        "HIGHLANDS COFFEE"
+      ],
+      "amount": "75000",
+      "currency": "VND",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-10-07",
+      "merchant_keywords": [
+        "TRA LAI"
+      ],
+      "amount": "15",
+      "currency": "VND",
+      "tx_type": "income"
+    }
+  ]
+}

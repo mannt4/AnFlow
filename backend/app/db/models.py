@@ -97,6 +97,9 @@ class Account(Base):
     institution: Mapped[str | None] = mapped_column(String(120), nullable=True)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     account_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    usage_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="daily", server_default=text("'daily'")
+    )
     last4_masked: Mapped[str | None] = mapped_column(String(16), nullable=True)
     current_balance: Mapped[Decimal] = mapped_column(
         Numeric(18, 4), nullable=False, default=Decimal("0"), server_default=text("0")
@@ -114,6 +117,10 @@ class Account(Base):
         CheckConstraint(
             "account_type IN ('bank', 'credit_card', 'e_wallet', 'cash')",
             name="ck_accounts_account_type",
+        ),
+        CheckConstraint(
+            "usage_mode IN ('daily', 'occasional_trip', 'savings_investment')",
+            name="ck_accounts_usage_mode",
         ),
         CheckConstraint("char_length(currency) = 3", name="ck_accounts_currency_len"),
     )
@@ -491,4 +498,119 @@ class ProactiveAlert(Base):
             postgresql_where=text("dedup_key IS NOT NULL"),
         ),
         Index("ix_proactive_alerts_user_created", "user_id", "created_at"),
+    )
+
+
+class AgentThread(Base):
+    __tablename__ = "agent_threads"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (Index("ix_agent_threads_user_updated", "user_id", "updated_at"),)
+
+
+class AgentMessage(Base):
+    __tablename__ = "agent_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_threads.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('user', 'assistant')",
+            name="ck_agent_messages_role",
+        ),
+        Index("ix_agent_messages_thread_created", "thread_id", "created_at"),
+    )
+
+
+class AgentActionProposal(Base):
+    __tablename__ = "agent_action_proposals"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agent_threads.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    action_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    preview_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending", server_default=text("'pending'")
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    executed_result_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "action_type IN ("
+            "'log_transaction', 'update_transaction', "
+            "'upsert_fixed_obligation', 'update_budget_profile')",
+            name="ck_agent_action_proposals_action_type",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'confirmed', 'cancelled', 'expired')",
+            name="ck_agent_action_proposals_status",
+        ),
+        Index("ix_agent_action_proposals_thread_created", "thread_id", "created_at"),
+        Index("ix_agent_action_proposals_user_status", "user_id", "status"),
+        Index(
+            "uq_agent_action_proposals_user_idem",
+            "user_id",
+            "idempotency_key",
+            unique=True,
+        ),
     )

@@ -6,10 +6,8 @@ import {
   Camera,
   Check,
   FileSpreadsheet,
-  Images,
   Mic,
   Send,
-  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -46,52 +44,8 @@ interface CaptureScreenProps {
 
 const DEFAULT_SUGGESTIONS = ["food_dining", "shopping", "other_expense"];
 
-function buildSamplePayPayScreenshotBlob(): Blob {
-  const nowIso = new Date().toISOString();
-  const payload = {
-    source_channel: "batch_screenshot",
-    is_financial_document: true,
-    extraction_notes: "paypay_batch_demo_sample",
-    items: [
-      {
-        tx_type: "expense",
-        amount: "890",
-        currency: "JPY",
-        occurred_at: nowIso,
-        merchant: "LAWSON SHIBUYA CENTER",
-        category_hint: "convenience_store",
-        confidence: 0.94,
-      },
-      {
-        tx_type: "expense",
-        amount: "1450",
-        currency: "JPY",
-        occurred_at: nowIso,
-        merchant: "YAYOIKEN MEGURO",
-        category_hint: "food_dining",
-        confidence: 0.92,
-      },
-      {
-        tx_type: "expense",
-        amount: "2150",
-        currency: "JPY",
-        occurred_at: nowIso,
-        merchant: "TOKYU HANDS SHIBUYA",
-        category_hint: "shopping",
-        confidence: 0.72,
-      },
-    ],
-  };
-  const header = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-  const marker = new TextEncoder().encode(
-    `ANFLOW_MOCK_JSON:${JSON.stringify(payload)}`
-  );
-  return new Blob([header, marker], { type: "image/png" });
-}
-
 export function CaptureScreen({
   token,
-  isSandbox,
   userTimezone,
   baseCurrency,
   jpyToVndRate,
@@ -109,7 +63,6 @@ export function CaptureScreen({
   const [transferModeByTx, setTransferModeByTx] = useState<Record<string, boolean>>({});
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
-  const batchInputRef = useRef<HTMLInputElement | null>(null);
   const receiptInputRef = useRef<HTMLInputElement | null>(null);
   const statementInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -138,57 +91,38 @@ export function CaptureScreen({
   };
 
   const handleFileUpload = async (
-    channel: "batch_screenshot" | "receipt_photo" | "csv_pdf",
+    channel: "receipt_photo" | "csv_pdf",
     file: File | undefined
   ) => {
     if (!file) return;
+    if (channel === "receipt_photo" && file.size > 15 * 1024 * 1024) {
+      onToast(
+        pick("Ảnh vượt quá giới hạn 15MB.", "Image exceeds the 15MB limit."),
+        "warn"
+      );
+      return;
+    }
     setBusyLane(channel);
     try {
       const res =
         channel === "csv_pdf"
           ? await ingestStatement(token, file)
           : await ingestMultimodal(token, {
-              channel,
+              channel: "receipt_photo",
               file,
               filename: file.name,
-              source_hint: channel === "batch_screenshot" ? "PayPay/PASMO/VCB" : undefined,
             });
       onIngestSuccess(
         res,
-        channel === "batch_screenshot"
-          ? pick("Ảnh chụp lịch sử", "History screenshot")
-          : channel === "receipt_photo"
-            ? pick("Hóa đơn", "Receipt")
-            : pick("Sao kê ngân hàng", "Bank statement")
+        channel === "receipt_photo"
+          ? pick("Hóa đơn / Chuyển khoản", "Receipt / Transfer")
+          : pick("Sao kê CSV / PDF", "CSV / PDF statement")
       );
     } catch (err) {
       onToast(
         err instanceof Error
           ? err.message
           : pick("Tải tệp lên thất bại", "Upload failed"),
-        "warn"
-      );
-    } finally {
-      setBusyLane(null);
-    }
-  };
-
-  const handleDemoBatchScreenshot = async () => {
-    setBusyLane("batch_screenshot");
-    try {
-      const blob = buildSamplePayPayScreenshotBlob();
-      const res = await ingestMultimodal(token, {
-        channel: "batch_screenshot",
-        file: blob,
-        filename: "paypay-history-demo.png",
-        source_hint: "PayPay",
-      });
-      onIngestSuccess(res, pick("Ảnh mẫu PayPay", "PayPay sample"));
-    } catch (err) {
-      onToast(
-        err instanceof Error
-          ? err.message
-          : pick("Không thể thử ảnh mẫu", "Sample failed"),
         "warn"
       );
     } finally {
@@ -224,12 +158,13 @@ export function CaptureScreen({
     <div className="space-y-6">
       {/* Hidden native file inputs */}
       <input
-        ref={batchInputRef}
+        ref={statementInputRef}
         type="file"
-        accept="image/*"
+        accept=".csv,.pdf,text/csv,application/pdf"
+        data-testid="capture-statement-input"
         className="hidden"
         onChange={(e) => {
-          void handleFileUpload("batch_screenshot", e.target.files?.[0]);
+          void handleFileUpload("csv_pdf", e.target.files?.[0]);
           e.target.value = "";
         }}
       />
@@ -238,19 +173,10 @@ export function CaptureScreen({
         type="file"
         accept="image/*"
         capture="environment"
+        data-testid="capture-receipt-input"
         className="hidden"
         onChange={(e) => {
           void handleFileUpload("receipt_photo", e.target.files?.[0]);
-          e.target.value = "";
-        }}
-      />
-      <input
-        ref={statementInputRef}
-        type="file"
-        accept=".csv,.pdf,text/csv,application/pdf"
-        className="hidden"
-        onChange={(e) => {
-          void handleFileUpload("csv_pdf", e.target.files?.[0]);
           e.target.value = "";
         }}
       />
@@ -259,143 +185,117 @@ export function CaptureScreen({
       <section aria-label={pick("Ghi nhanh", "Quick Capture")} className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-mono font-semibold uppercase tracking-[0.12em] text-[var(--fg-primary)]">
-            {pick("GHI NHANH", "QUICK CAPTURE")}
+            {pick("GHI NHANH & SAO KÊ", "CAPTURE & STATEMENTS")}
           </h2>
           <span className="shrink-0 text-[11px] text-[var(--fg-muted)]">
-            {pick("5 cách ghi cực nhanh", "5 fast ways")}
+            {pick("Chính xác cao · JPY & VND", "High-precision · JPY & VND")}
           </span>
         </div>
 
-        {/* Two Primary Large Tactile Cards */}
+        {/* Two Primary Large Tactile Cards: (1) CSV/PDF Statement, (2) Single Receipt/Transfer */}
         <div className="grid grid-cols-2 gap-3">
-          {/* Primary Card 1: Batch History Screenshot */}
-          <div className="flex flex-col justify-between rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
-            <button
-              type="button"
-              disabled={busyLane !== null}
-              onClick={() => batchInputRef.current?.click()}
-              className="flex flex-col items-start gap-2.5 text-left"
-            >
-              <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)]">
-                <Images className="h-5 w-5 text-[var(--fg-primary)]" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold leading-snug text-[var(--fg-primary)]">
-                  {pick("Ảnh chụp lịch sử", "History Screenshot")}
-                </p>
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--fg-muted)]">
-                  {pick(
-                    "PayPay · PASMO · VCB · MoMo (8–15 dòng/ảnh)",
-                    "PayPay · PASMO · VCB · MoMo (8–15 rows)"
-                  )}
-                </p>
-              </div>
-            </button>
-            {isSandbox && (
-              <button
-                type="button"
-                disabled={busyLane !== null}
-                onClick={() => void handleDemoBatchScreenshot()}
-                data-testid="demo-batch-screenshot-btn"
-                className="mt-3 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-[var(--accent-safe)]" />
-                {busyLane === "batch_screenshot"
-                  ? pick("Đang đọc...", "Reading...")
-                  : pick("Thử ảnh mẫu", "Try Sample")}
-              </button>
-            )}
-          </div>
-
-          {/* Primary Card 2: Hold-to-Talk 3s Voice */}
+          {/* Primary Card 1: CSV / PDF Statement */}
           <button
             type="button"
             disabled={busyLane !== null}
-            onClick={onOpenVoiceSheet}
-            data-testid="open-voice-capture-btn"
-            className="flex flex-col items-start justify-between rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)] active:bg-[var(--bg-elevated)]"
+            onClick={() => statementInputRef.current?.click()}
+            data-testid="capture-statement-card"
+            className="flex flex-col items-start justify-between rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)] active:bg-[var(--bg-elevated)] disabled:opacity-50"
+          >
+            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)]">
+              <FileSpreadsheet className="h-5 w-5 text-[var(--fg-primary)]" />
+            </div>
+            <div className="mt-2.5">
+              <p className="text-sm font-semibold leading-snug text-[var(--fg-primary)]">
+                {busyLane === "csv_pdf"
+                  ? pick("Đang nhập sao kê...", "Importing...")
+                  : pick("Sao kê CSV / PDF", "CSV / PDF Statement")}
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-[var(--fg-muted)]">
+                {pick(
+                  "PayPay · MUFG · SMBC · Rakuten · Sao kê ngân hàng",
+                  "PayPay · MUFG · SMBC · Rakuten · Bank CSV or PDF"
+                )}
+              </p>
+            </div>
+          </button>
+
+          {/* Primary Card 2: Single Receipt / Transfer Photo (1 image = 1 tx) */}
+          <button
+            type="button"
+            disabled={busyLane !== null}
+            onClick={() => receiptInputRef.current?.click()}
+            data-testid="capture-receipt-card"
+            className="flex flex-col items-start justify-between rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)] active:bg-[var(--bg-elevated)] disabled:opacity-50"
           >
             <div className="flex w-full items-center justify-between">
               <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)]">
-                <Mic className="h-5 w-5 text-[var(--fg-primary)]" />
+                <Camera className="h-5 w-5 text-[var(--fg-primary)]" />
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
-                <span className="h-2 w-2 rounded-full bg-[var(--accent-signal)] animate-signal-dot" />
-                00:03
+              <span className="rounded-full border border-[var(--border-hairline)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                1:1
               </span>
             </div>
             <div className="mt-2.5">
               <p className="text-sm font-semibold leading-snug text-[var(--fg-primary)]">
-                {pick("Giữ để nói 3 giây", "Hold to Talk (3s)")}
+                {busyLane === "receipt_photo"
+                  ? pick("Đang đọc hóa đơn...", "Reading receipt...")
+                  : pick("Hóa đơn / Chuyển khoản", "Receipt / Transfer")}
               </p>
               <p className="mt-1 text-[11px] leading-relaxed text-[var(--fg-muted)]">
                 {pick(
-                  "Nói tiếng Việt, Nhật hay Anh đều tự tách tiền",
-                  "VN · JP · EN mixed · Auto currency split"
+                  "Chụp hoặc chọn 1 ảnh = 1 giao dịch · Bill Nhật, PayPay, VietQR",
+                  "1 photo = 1 transaction · JP receipts, PayPay, VietQR"
                 )}
               </p>
             </div>
           </button>
         </div>
 
-        {/* Compact Secondary Strip: Receipt Photo + CSV/PDF Statement */}
-        <div className="grid grid-cols-2 gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busyLane !== null}
-            onClick={() => receiptInputRef.current?.click()}
-            className="justify-start rounded-[14px] px-3.5 text-xs font-medium"
-          >
-            <Camera className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
-            <span className="truncate">
-              {busyLane === "receipt_photo"
-                ? pick("Đang đọc...", "Reading...")
-                : pick("Chụp hóa đơn", "Receipt Photo")}
+        {/* Quick-Capture Strip: Text + 3s Voice */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-[var(--fg-secondary)]">
+              {pick("Ghi nhanh (Nhắn hoặc Nói 3 giây)", "Quick Log (Type or 3s Voice)")}
             </span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busyLane !== null}
-            onClick={() => statementInputRef.current?.click()}
-            className="justify-start rounded-[14px] px-3.5 text-xs font-medium"
-          >
-            <FileSpreadsheet className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
-            <span className="truncate">
-              {busyLane === "csv_pdf"
-                ? pick("Đang nhập...", "Importing...")
-                : pick("Sao kê CSV / PDF", "Bank CSV / PDF")}
-            </span>
-          </Button>
-        </div>
+          </div>
 
-        {/* Inline Quick-Text Bar */}
-        <form
-          onSubmit={handleQuickTextSubmit}
-          className="flex items-center gap-2 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1.5 pl-3.5 focus-within:border-[var(--fg-primary)]"
-        >
-          <Input
-            value={quickText}
-            onChange={(e) => setQuickText(e.target.value)}
-            placeholder={pick(
-              "ăn phở 55k, ramen 1100y, gửi mẹ 5tr",
-              "ramen 1100y, coffee 55k, sent mom 5tr"
-            )}
-            data-testid="quick-text-input"
-            className="min-h-[44px] border-0 bg-transparent px-0 py-0 text-sm focus-visible:border-0"
-          />
-          <Button
-            type="submit"
-            size="sm"
-            disabled={busyLane !== null || !quickText.trim()}
-            data-testid="quick-text-submit"
-            className="shrink-0 text-xs font-semibold"
+          <form
+            onSubmit={handleQuickTextSubmit}
+            className="flex items-center gap-1.5 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1.5 pl-3.5 focus-within:border-[var(--fg-primary)]"
           >
-            <Send className="h-3.5 w-3.5" />
-            {busyLane === "quick_text" ? "..." : pick("Ghi", "Log")}
-          </Button>
-        </form>
+            <Input
+              value={quickText}
+              onChange={(e) => setQuickText(e.target.value)}
+              placeholder={pick(
+                "ramen 1.100 yên, 7-eleven 680y, gửi mẹ 5tr",
+                "ramen 1100y, 7-eleven 680y, sent mom 5tr"
+              )}
+              data-testid="quick-text-input"
+              className="min-h-[44px] border-0 bg-transparent px-0 py-0 text-sm focus-visible:border-0"
+            />
+            <button
+              type="button"
+              disabled={busyLane !== null}
+              onClick={onOpenVoiceSheet}
+              data-testid="open-voice-capture-btn"
+              aria-label={pick("Ghi bằng giọng nói 3 giây", "Record 3s voice note")}
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)]"
+            >
+              <Mic className="h-4 w-4" />
+            </button>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={busyLane !== null || !quickText.trim()}
+              data-testid="quick-text-submit"
+              className="shrink-0 text-xs font-semibold"
+            >
+              <Send className="h-3.5 w-3.5" />
+              {busyLane === "quick_text" ? "..." : pick("Ghi", "Log")}
+            </Button>
+          </form>
+        </div>
       </section>
 
       {/* 2. ACTIONABLE REVIEW QUEUE (Beginner-Friendly, Zero Engineering Jargon) */}

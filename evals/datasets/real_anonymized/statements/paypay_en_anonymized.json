@@ -1,0 +1,45 @@
+{
+  "fixture_id": "paypay_en_anonymized",
+  "file": "paypay_en_anonymized.csv",
+  "encoding": "utf-8-sig",
+  "currency_hint": "JPY",
+  "expected_transactions": [
+    {
+      "occurred_date": "2026-10-02",
+      "merchant": "東京都水道局",
+      "amount": "2850",
+      "currency": "JPY",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-10-03",
+      "merchant": "CLOUD STORAGE SUB",
+      "amount": "1980",
+      "currency": "JPY",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-10-04",
+      "merchant_keywords": [
+        "セブン-イレブン"
+      ],
+      "amount": "1500",
+      "currency": "JPY",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-10-05",
+      "merchant": "ONLINE APP STORE",
+      "amount": "3200",
+      "currency": "JPY",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-10-06",
+      "merchant": "ONLINE APP STORE",
+      "amount": "3200",
+      "currency": "JPY",
+      "tx_type": "refund"
+    }
+  ]
+}

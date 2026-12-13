@@ -5,16 +5,22 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from datetime import date
+import time
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+
+from sqlalchemy import delete
 
 from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager, get_db_manager
+from app.db.models import User
 from app.ledger.fx_service import FxService
 from app.workers.proactive import ProactiveWorkerService
 from app.workers.queue import ClaimedJob, JobHandler, PostgresJobQueue
 
 logger = logging.getLogger(__name__)
+
+_GUEST_CLEANUP_INTERVAL_SECONDS = 3600.0
 
 
 class BackgroundWorkerRunner:
@@ -33,6 +39,26 @@ class BackgroundWorkerRunner:
         self._proactive = ProactiveWorkerService(db=self._db, fx_service=self._fx)
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+        self._last_guest_cleanup_at: float = 0.0
+
+    async def cleanup_stale_guests(self, *, max_age_days: int = 7) -> int:
+        """Purge unclaimed ephemeral guest users (`is_guest=True`) older than `max_age_days`."""
+        cutoff = datetime.now(UTC) - timedelta(days=max(0, int(max_age_days)))
+        async with self._db.admin_session() as session:
+            result = await session.execute(
+                delete(User).where(
+                    User.settings_json.contains({"is_guest": True}),
+                    User.created_at < cutoff,
+                )
+            )
+            deleted_count = int(result.rowcount or 0)  # type: ignore[attr-defined]
+        if deleted_count > 0:
+            logger.info(
+                "Purged %d stale unclaimed guest user(s) older than %d day(s)",
+                deleted_count,
+                max_age_days,
+            )
+        return deleted_count
 
     def build_handlers(self) -> dict[str, JobHandler]:
         """Return registered async job handlers for `ingest_jobs.job_type`."""
@@ -65,10 +91,16 @@ class BackgroundWorkerRunner:
                 quotes = await self._fx.sync_daily_rates(session, base_currency=base)
             return {"synced_pairs": len(quotes), "base_currency": base}
 
+        async def _handle_guest_cleanup(job: ClaimedJob) -> dict[str, Any]:
+            max_age = int(job.payload_json.get("max_age_days", 7) or 7)
+            purged = await self.cleanup_stale_guests(max_age_days=max_age)
+            return {"purged_guests": purged, "max_age_days": max_age}
+
         return {
             "ghost_subscription_hunt": _handle_ghost_hunt,
             "weekly_digest": _handle_weekly_digest,
             "fx_sync": _handle_fx_sync,
+            "cleanup_stale_guests": _handle_guest_cleanup,
         }
 
     async def process_pending_jobs(self, *, max_jobs: int = 20) -> int:
@@ -102,6 +134,10 @@ class BackgroundWorkerRunner:
         while not self._stop_event.is_set():
             try:
                 await self.process_pending_jobs(max_jobs=10)
+                now_mono = time.monotonic()
+                if now_mono - self._last_guest_cleanup_at >= _GUEST_CLEANUP_INTERVAL_SECONDS:
+                    await self.cleanup_stale_guests(max_age_days=7)
+                    self._last_guest_cleanup_at = now_mono
             except Exception as exc:
                 logger.warning("Background worker tick error: %s", exc)
             try:

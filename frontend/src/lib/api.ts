@@ -1,13 +1,20 @@
 import type {
   AccountItem,
+  ActionConfirmResponse,
+  ActionProposalCardData,
   AgentStreamEvent,
+  AgentThreadResponse,
   AuthTokenResponse,
+  BudgetMode,
   CategoryItem,
   DriftSimulationResponse,
   FxQuote,
   HITLFeedbackResult,
+  ImportStagedResponse,
   IngestResult,
   InjectionSimulationResponse,
+  LivingContext,
+  OnboardingAnalysisResponse,
   OnboardingRequest,
   OnboardingResponse,
   ParseErrorReportResponse,
@@ -20,6 +27,7 @@ import type {
   SandboxTelemetryResponse,
   SourceChannel,
   TransactionItem,
+  TransitIcMode,
   TxType,
   UserProfile,
 } from "./types";
@@ -31,10 +39,12 @@ const API_BASE =
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -67,13 +77,25 @@ async function requestJson<T>(
 
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
+    let code: string | undefined;
     try {
-      const errJson = (await res.json()) as { detail?: string };
-      if (errJson?.detail) detail = String(errJson.detail);
+      const errJson = (await res.json()) as {
+        detail?: string | { message?: string; code?: string };
+        code?: string;
+      };
+      if (typeof errJson?.code === "string") {
+        code = errJson.code;
+      }
+      if (typeof errJson?.detail === "string") {
+        detail = errJson.detail;
+      } else if (errJson?.detail && typeof errJson.detail === "object") {
+        if (errJson.detail.message) detail = String(errJson.detail.message);
+        if (errJson.detail.code) code = String(errJson.detail.code);
+      }
     } catch {
       // ignore parse failure
     }
-    throw new ApiError(detail, res.status);
+    throw new ApiError(detail, res.status, code);
   }
 
   if (res.status === 204) {
@@ -89,6 +111,82 @@ async function requestJson<T>(
 export function startSandbox(): Promise<SandboxStartResponse> {
   return requestJson<SandboxStartResponse>("/api/v1/sandbox/start", {
     method: "POST",
+  });
+}
+
+export function startGuestSession(): Promise<AuthTokenResponse> {
+  return requestJson<AuthTokenResponse>("/api/v1/auth/guest", {
+    method: "POST",
+  });
+}
+
+export function claimGuestEmail(
+  token: string,
+  email: string
+): Promise<AuthTokenResponse> {
+  return requestJson<AuthTokenResponse>("/api/v1/auth/claim-email", {
+    method: "POST",
+    token,
+    body: { email },
+  });
+}
+
+export function importStagedFromGuest(
+  token: string,
+  payload: { analysis_id: string; guest_token: string }
+): Promise<ImportStagedResponse> {
+  return requestJson<ImportStagedResponse>("/api/v1/auth/import-staged-from-guest", {
+    method: "POST",
+    token,
+    body: payload,
+  });
+}
+
+export function analyzeOnboarding(
+  token: string,
+  payload: {
+    files?: File[];
+    audio?: Blob | null;
+    audioFilename?: string;
+    bio_text?: string;
+    lang?: "vi" | "en";
+    living_context?: LivingContext | null;
+    selected_institutions?: string[];
+    transit_ic_mode?: TransitIcMode;
+    merge_analysis_id?: string | null;
+  }
+): Promise<OnboardingAnalysisResponse> {
+  const fd = new FormData();
+  if (payload.files) {
+    for (const file of payload.files) {
+      fd.append("files", file, file.name);
+    }
+  }
+  if (payload.audio) {
+    fd.append("audio", payload.audio, payload.audioFilename ?? "bio-voice.webm");
+  }
+  if (payload.bio_text && payload.bio_text.trim()) {
+    fd.append("bio_text", payload.bio_text.trim());
+  }
+  if (payload.living_context) {
+    fd.append("living_context", payload.living_context);
+  }
+  if (payload.selected_institutions && payload.selected_institutions.length > 0) {
+    for (const inst of payload.selected_institutions) {
+      fd.append("selected_institutions", inst);
+    }
+  }
+  if (payload.transit_ic_mode) {
+    fd.append("transit_ic_mode", payload.transit_ic_mode);
+  }
+  if (payload.merge_analysis_id) {
+    fd.append("merge_analysis_id", payload.merge_analysis_id);
+  }
+  fd.append("lang", payload.lang ?? "vi");
+  return requestJson<OnboardingAnalysisResponse>("/api/v1/onboarding/analyze", {
+    method: "POST",
+    token,
+    formData: fd,
   });
 }
 
@@ -115,6 +213,8 @@ export function updateMe(
     base_currency?: string;
     timezone?: string;
     monthly_savings_target?: string;
+    monthly_income?: string;
+    budget_mode?: BudgetMode;
     cycle_start_day?: number;
     onboarding_completed?: boolean;
   }
@@ -276,7 +376,7 @@ export function confirmHitlItem(
 export function ingestMultimodal(
   token: string,
   payload: {
-    channel: "batch_screenshot" | "receipt_photo" | "voice" | "quick_text";
+    channel: "receipt_photo" | "voice" | "quick_text";
     text?: string;
     source_hint?: string;
     file?: File | Blob;
@@ -288,7 +388,11 @@ export function ingestMultimodal(
   if (payload.text) fd.append("text", payload.text);
   if (payload.source_hint) fd.append("source_hint", payload.source_hint);
   if (payload.file) {
-    fd.append("file", payload.file, payload.filename ?? "capture.bin");
+    const name =
+      payload.file instanceof File && payload.file.name
+        ? payload.file.name
+        : (payload.filename ?? "capture.bin");
+    fd.append("file", payload.file, name);
   }
   return requestJson<IngestResult>("/api/v1/ingest/multimodal", {
     method: "POST",
@@ -349,15 +453,71 @@ export function reportParseError(
 }
 
 // ---------------------------------------------------------------------------
-// AI Analyst SSE Streaming (`POST /api/v1/agent/chat/stream`)
+// AI Copilot Threads, HITL Actions, Voice & SSE Streaming (`/api/v1/agent`)
 // ---------------------------------------------------------------------------
+
+export function getCurrentAgentThread(token: string): Promise<AgentThreadResponse> {
+  return requestJson<AgentThreadResponse>("/api/v1/agent/threads/current", { token });
+}
+
+export function resetAgentThread(token: string): Promise<AgentThreadResponse> {
+  return requestJson<AgentThreadResponse>("/api/v1/agent/threads/reset", {
+    method: "POST",
+    token,
+  });
+}
+
+export function confirmAgentAction(
+  token: string,
+  proposalId: string
+): Promise<ActionConfirmResponse> {
+  return requestJson<ActionConfirmResponse>(
+    `/api/v1/agent/actions/${proposalId}/confirm`,
+    {
+      method: "POST",
+      token,
+    }
+  );
+}
+
+export function cancelAgentAction(
+  token: string,
+  proposalId: string
+): Promise<ActionProposalCardData> {
+  return requestJson<ActionProposalCardData>(
+    `/api/v1/agent/actions/${proposalId}/cancel`,
+    {
+      method: "POST",
+      token,
+    }
+  );
+}
+
+export function transcribeAgentVoice(
+  token: string,
+  audio: Blob,
+  filename = "copilot-voice.webm"
+): Promise<{ transcript: string }> {
+  const fd = new FormData();
+  fd.append("file", audio, filename);
+  return requestJson<{ transcript: string }>("/api/v1/agent/transcribe", {
+    method: "POST",
+    token,
+    formData: fd,
+  });
+}
 
 export async function streamAgentChat(
   token: string,
   question: string,
   onEvent: (event: AgentStreamEvent) => void,
-  locale?: "vi" | "en" | "ja"
+  locale?: "vi" | "en" | "ja",
+  threadId?: string | null
 ): Promise<void> {
+  const reqBody: Record<string, unknown> = { question };
+  if (locale) reqBody.locale = locale;
+  if (threadId) reqBody.thread_id = threadId;
+
   const res = await fetch(`${API_BASE}/api/v1/agent/chat/stream`, {
     method: "POST",
     headers: {
@@ -365,7 +525,7 @@ export async function streamAgentChat(
       "Content-Type": "application/json",
       Accept: "text/event-stream",
     },
-    body: JSON.stringify(locale ? { question, locale } : { question }),
+    body: JSON.stringify(reqBody),
   });
 
   if (!res.ok) {

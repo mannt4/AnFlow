@@ -46,9 +46,11 @@ class ExtractedTransactionItem(BaseModel):
     merchant_normalized: str | None = Field(default=None, max_length=255)
     account_hint: str | None = Field(default=None, max_length=120)
     category_hint: str | None = Field(default=None, max_length=64)
+    category_hint_source: str | None = Field(default=None, max_length=64)
     confidence: float = Field(default=0.90, ge=0.0, le=1.0)
     note: str | None = Field(default=None, max_length=500)
     external_ref: str | None = Field(default=None, max_length=128)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("amount", mode="before")
     @classmethod
@@ -120,6 +122,34 @@ class ExtractedTransactionBatch(BaseModel):
     source_channel: SourceChannel
     extraction_notes: str | None = None
     is_financial_document: bool = True
+
+
+class CsvSchemaSpec(BaseModel):
+    """Declarative column-mapping spec resolved once per tabular statement file."""
+
+    header_hash: str = ""
+    profile_name: str = "generic"
+    date_col: int = Field(ge=0)
+    time_col: int | None = Field(default=None, ge=0)
+    merchant_cols: list[int] = Field(default_factory=list)
+    note_col: int | None = Field(default=None, ge=0)
+    amount_col: int | None = Field(default=None, ge=0)
+    debit_col: int | None = Field(default=None, ge=0)
+    credit_col: int | None = Field(default=None, ge=0)
+    overseas_amount_col: int | None = Field(default=None, ge=0)
+    overseas_currency_col: int | None = Field(default=None, ge=0)
+    exchange_rate_col: int | None = Field(default=None, ge=0)
+    currency_col: int | None = Field(default=None, ge=0)
+    settlement_currency: str | None = Field(default=None, min_length=3, max_length=3)
+    tx_type_col: int | None = Field(default=None, ge=0)
+    direction_col: int | None = Field(default=None, ge=0)
+    method_col: int | None = Field(default=None, ge=0)
+    balance_col: int | None = Field(default=None, ge=0)
+    external_ref_col: int | None = Field(default=None, ge=0)
+    date_dayfirst: bool = False
+    signed_positive_is_expense: bool = False
+    institution_hint: str | None = None
+    account_type_hint: Literal["bank", "credit_card", "e_wallet", "cash"] | None = None
 
 
 class FieldSelectorSpec(BaseModel):

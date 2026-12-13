@@ -1,9 +1,21 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronDown, ChevronUp, Sparkles, Terminal } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowRight,
+  ArrowUp,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  Mic,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Terminal,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ActionProposalCard } from "@/components/analyst/ActionProposalCard";
 import { SafeToSpendBlock } from "@/components/analyst/SafeToSpendBlock";
 import {
   extractMiniBarItems,
@@ -14,9 +26,20 @@ import { AnomalySignalCard } from "@/components/analyst/AnomalySignalCard";
 import { GroundedTableCard } from "@/components/analyst/GroundedTableCard";
 import { ExecutionTracePill } from "@/components/analyst/ExecutionTracePill";
 import { AutoForwardSetup } from "@/components/analyst/AutoForwardSetup";
-import { streamAgentChat } from "@/lib/api";
+import {
+  getCurrentAgentThread,
+  resetAgentThread,
+  streamAgentChat,
+  transcribeAgentVoice,
+} from "@/lib/api";
+import { formatMoney, toNumeric } from "@/lib/format";
 import { inferQuestionLocale, useI18n } from "@/lib/i18n";
-import type { AgentChatResponse, CategoryItem, UserProfile } from "@/lib/types";
+import type {
+  ActionProposalCardData,
+  AgentChatResponse,
+  CategoryItem,
+  UserProfile,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export interface ChatMessage {
@@ -24,21 +47,22 @@ export interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   response?: AgentChatResponse;
+  actionProposal?: ActionProposalCardData | null;
   error?: string;
 }
 
 const STARTER_CHIPS_VI = [
-  "Hôm nay mình tiêu an toàn được bao nhiêu?",
-  "Chi tiêu tháng này theo danh mục",
-  "So sánh chi ăn uống JPY vs VND tháng này",
+  "Hôm nay tiêu an toàn được bao nhiêu?",
+  "So sánh chi tiêu tháng này với tháng trước",
+  "Ghi giúp mình bữa trưa 1.200 yên ở Yoshinoya",
   "Có gói đăng ký nào sắp tự trừ tiền không?",
   "Phát hiện chi tiêu bất thường tháng này",
 ];
 
 const STARTER_CHIPS_EN = [
   "How much is safe to spend today?",
-  "Show my spending breakdown this month",
-  "Compare my JPY vs VND spending",
+  "Compare my spending this month vs last month",
+  "Log my ¥1,200 lunch at Yoshinoya",
   "Do I have any recurring subscriptions?",
   "Are there any unusual spending spikes?",
 ];
@@ -56,6 +80,7 @@ interface AnalystScreenProps {
   autoExpandAutoForward?: boolean;
   onAutoForwardConsumed?: () => void;
   onUserUpdated: (user: UserProfile) => void;
+  onWorkspaceMutated?: () => Promise<void> | void;
   onToast: (text: string, tone?: "safe" | "neutral" | "warn") => void;
 }
 
@@ -72,96 +97,303 @@ export function AnalystScreen({
   autoExpandAutoForward = false,
   onAutoForwardConsumed,
   onUserUpdated,
+  onWorkspaceMutated,
   onToast,
 }: AnalystScreenProps) {
   const { lang, pick } = useI18n();
   const showTelemetry = isSandbox || engineerMode;
 
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [loadingThread, setLoadingThread] = useState(true);
+  const [resettingThread, setResettingThread] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
+  const [streamingText, setStreamingText] = useState("");
   const [activeNodes, setActiveNodes] = useState<string[]>([]);
   const [currentNode, setCurrentNode] = useState<string | null>(null);
-  const [streamToolKind, setStreamToolKind] = useState<"TYPED_TOOL" | "SAFE_SQL" | "TOOL/SQL">(
-    "TOOL/SQL"
-  );
+  const [streamToolKind, setStreamToolKind] = useState<
+    "TYPED_TOOL" | "ACTION_CARD" | "SAFE_SQL" | "TOOL/SQL"
+  >("TOOL/SQL");
   const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({});
+
+  // Inline voice recording state
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const streamRef = useRef<MediaStream | null>(null);
 
   const endRef = useRef<HTMLDivElement | null>(null);
 
-  const sendQuestion = async (rawQuestion: string) => {
-    const q = rawQuestion.trim();
-    if (!q || streaming) return;
-
-    const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
-      role: "user",
-      text: q,
+  // Hydrate persistent multi-turn thread & live ActionProposalCard states on mount
+  useEffect(() => {
+    let cancelled = false;
+    const hydrate = async () => {
+      setLoadingThread(true);
+      try {
+        const thread = await getCurrentAgentThread(token);
+        if (cancelled) return;
+        setThreadId(thread.id);
+        setMessages(
+          thread.messages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            text: m.content,
+            response: m.payload ?? undefined,
+            actionProposal: m.action_proposal ?? m.payload?.action_proposal ?? null,
+          }))
+        );
+      } catch {
+        // Non-fatal: start fresh in memory if hydration fails
+      } finally {
+        if (!cancelled) setLoadingThread(false);
+      }
     };
-    setMessages((prev) => [...prev, userMsg]);
-    setInput("");
-    setStreaming(true);
-    setActiveNodes([]);
-    setCurrentNode("router_node");
-    setStreamToolKind("TOOL/SQL");
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
-    try {
-      let finalResp: AgentChatResponse | null = null;
-      const inferredLocale = inferQuestionLocale(q, lang);
+  // Clean up mic stream on unmount
+  useEffect(() => {
+    return () => {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.stop();
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
 
-      await streamAgentChat(
-        token,
-        q,
-        (evt) => {
-          if (evt.event === "node") {
-            setCurrentNode(evt.node);
-            setActiveNodes((prev) =>
-              prev.includes(evt.node) ? prev : [...prev, evt.node]
-            );
-            if (evt.node.includes("safe_sql")) {
-              setStreamToolKind("SAFE_SQL");
-            } else if (evt.node.includes("typed_tools")) {
-              setStreamToolKind("TYPED_TOOL");
+  const sendQuestion = useCallback(
+    async (rawQuestion: string) => {
+      const q = rawQuestion.trim();
+      if (!q || streaming) return;
+
+      const userMsg: ChatMessage = {
+        id: `u-${Date.now()}`,
+        role: "user",
+        text: q,
+      };
+      setMessages((prev) => [...prev, userMsg]);
+      setInput("");
+      setStreaming(true);
+      setStreamingText("");
+      setActiveNodes([]);
+      setCurrentNode("router_node");
+      setStreamToolKind("TOOL/SQL");
+
+      try {
+        let finalResp: AgentChatResponse | null = null;
+        const inferredLocale = inferQuestionLocale(q, lang);
+
+        await streamAgentChat(
+          token,
+          q,
+          (evt) => {
+            if (evt.event === "node") {
+              setCurrentNode(evt.node);
+              setActiveNodes((prev) =>
+                prev.includes(evt.node) ? prev : [...prev, evt.node]
+              );
+              if (evt.node.includes("safe_sql")) {
+                setStreamToolKind("SAFE_SQL");
+              } else if (evt.node.includes("propose_action")) {
+                setStreamToolKind("ACTION_CARD");
+              } else if (evt.node.includes("typed_tools")) {
+                setStreamToolKind("TYPED_TOOL");
+              }
+            } else if (evt.event === "answer_delta") {
+              setStreamingText((prev) => prev + evt.delta);
+            } else if (evt.event === "final") {
+              finalResp = evt.response;
             }
-          } else if (evt.event === "final") {
-            finalResp = evt.response;
-          }
-        },
-        inferredLocale
-      );
+          },
+          inferredLocale,
+          threadId
+        );
 
-      if (finalResp) {
-        const resp = finalResp as AgentChatResponse;
+        if (finalResp) {
+          const resp = finalResp as AgentChatResponse;
+          if (resp.thread_id) {
+            setThreadId(resp.thread_id);
+          }
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `a-${Date.now()}`,
+              role: "assistant",
+              text: resp.answer,
+              response: resp,
+              actionProposal: resp.action_proposal ?? null,
+            },
+          ]);
+        }
+      } catch (err) {
         setMessages((prev) => [
           ...prev,
           {
-            id: `a-${Date.now()}`,
+            id: `e-${Date.now()}`,
             role: "assistant",
-            text: resp.answer,
-            response: resp,
+            text: pick(
+              "Không thể kết nối tới Trợ lý AI lúc này. Bạn thử lại sau nhé.",
+              "Could not reach the AI Copilot right now. Please try again."
+            ),
+            error: showTelemetry
+              ? err instanceof Error
+                ? err.message
+                : "Stream error"
+              : undefined,
           },
         ]);
+      } finally {
+        setStreaming(false);
+        setStreamingText("");
+        setCurrentNode(null);
       }
+    },
+    [lang, pick, showTelemetry, streaming, threadId, token]
+  );
+
+  const handleResetThread = async () => {
+    if (streaming || resettingThread) return;
+    setResettingThread(true);
+    try {
+      const fresh = await resetAgentThread(token);
+      setThreadId(fresh.id);
+      setMessages([]);
+      setActiveNodes([]);
+      setExpandedTables({});
+      onToast(
+        pick("Đã mở cuộc trò chuyện mới", "Started a fresh conversation"),
+        "neutral"
+      );
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `e-${Date.now()}`,
-          role: "assistant",
-          text: pick(
-            "Không thể kết nối tới Trợ lý AI lúc này. Bạn thử lại sau nhé.",
-            "Could not reach the AI Analyst right now. Please try again."
-          ),
-          error: showTelemetry
-            ? err instanceof Error
-              ? err.message
-              : "Stream error"
-            : undefined,
-        },
-      ]);
+      onToast(
+        err instanceof Error
+          ? err.message
+          : pick("Không thể tạo cuộc trò chuyện mới", "Could not reset thread"),
+        "warn"
+      );
     } finally {
-      setStreaming(false);
-      setCurrentNode(null);
+      setResettingThread(false);
+    }
+  };
+
+  const handleToggleVoice = async () => {
+    if (streaming || transcribing) return;
+
+    if (recording) {
+      const mr = mediaRecorderRef.current;
+      if (mr && mr.state !== "inactive") {
+        mr.stop();
+      }
+      setRecording(false);
+      return;
+    }
+
+    if (
+      typeof window === "undefined" ||
+      !navigator.mediaDevices ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      onToast(
+        pick(
+          "Trình duyệt này chưa hỗ trợ ghi âm trực tiếp.",
+          "Voice recording is not supported in this browser."
+        ),
+        "warn"
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      audioChunksRef.current = [];
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+          ? "audio/mp4"
+          : "";
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        const blob = new Blob(audioChunksRef.current, {
+          type: mimeType || "audio/webm",
+        });
+        audioChunksRef.current = [];
+        if (blob.size === 0) return;
+
+        setTranscribing(true);
+        try {
+          const ext = (mimeType || "audio/webm").includes("mp4") ? "m4a" : "webm";
+          const res = await transcribeAgentVoice(token, blob, `copilot-voice.${ext}`);
+          const spoken = res.transcript.trim();
+          if (spoken) {
+            await sendQuestion(spoken);
+          } else {
+            onToast(
+              pick("Chưa nghe rõ giọng nói, bạn thử nói lại nhé.", "Could not hear speech clearly."),
+              "warn"
+            );
+          }
+        } catch (err) {
+          onToast(
+            err instanceof Error
+              ? err.message
+              : pick("Không thể chuyển giọng nói thành văn bản", "Voice transcription failed"),
+            "warn"
+          );
+        } finally {
+          setTranscribing(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch {
+      onToast(
+        pick(
+          "Không thể mở micro. Bạn kiểm tra quyền micro của trình duyệt nhé.",
+          "Microphone access denied. Check browser microphone permissions."
+        ),
+        "warn"
+      );
+    }
+  };
+
+  const handleProposalUpdated = (msgId: string, updated: ActionProposalCardData) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? {
+              ...m,
+              actionProposal: updated,
+              response: m.response
+                ? { ...m.response, action_proposal: updated }
+                : m.response,
+            }
+          : m
+      )
+    );
+  };
+
+  const handleProposalConfirmed = async () => {
+    if (onWorkspaceMutated) {
+      await onWorkspaceMutated();
     }
   };
 
@@ -176,32 +408,56 @@ export function AnalystScreen({
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, streaming]);
+  }, [messages.length, streaming, streamingText]);
 
   const routerDone = activeNodes.some((n) => n.includes("router"));
   const middleDone = activeNodes.some(
-    (n) => n.includes("typed_tools") || n.includes("safe_sql")
+    (n) =>
+      n.includes("typed_tools") ||
+      n.includes("safe_sql") ||
+      n.includes("propose_action")
   );
   const synthDone = activeNodes.some((n) => n.includes("synthesizer"));
 
   const starterChips = lang === "vi" ? STARTER_CHIPS_VI : STARTER_CHIPS_EN;
 
   const calmStatusText =
-    currentNode === "synthesizer_node"
-      ? pick("Đang tổng hợp kết quả...", "Putting your summary together...")
-      : pick("Đang kiểm tra sổ chi tiêu...", "Checking your spending...");
+    currentNode === "propose_action_node"
+      ? pick("Đang chuẩn bị thẻ xác nhận...", "Preparing confirmation card...")
+      : currentNode === "synthesizer_node"
+        ? pick("Đang tổng hợp kết quả...", "Putting your summary together...")
+        : pick("Đang kiểm tra sổ chi tiêu...", "Checking your spending...");
 
   return (
     <div className="space-y-5">
-      {/* Header + Gated SSE Pipeline Strip (Recruiter/Engineer only) */}
+      {/* Header + Reset Thread + Gated SSE Pipeline Strip */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-mono font-semibold uppercase tracking-[0.12em] text-[var(--fg-primary)]">
-            {pick("TRỢ LÝ AI", "AI ANALYST")}
-          </h2>
-          {showTelemetry && (
-            <span className="micro-label">LANGGRAPH · 0% LLM MATH</span>
-          )}
+          <div className="flex items-center gap-2">
+            <h2 className="text-xs font-mono font-semibold uppercase tracking-[0.12em] text-[var(--fg-primary)]">
+              {pick("TRỢ LÝ AI", "AI COPILOT")}
+            </h2>
+            {showTelemetry && (
+              <span className="hidden micro-label sm:inline">
+                LANGGRAPH · 0% LLM MATH
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={streaming || resettingThread}
+            onClick={() => void handleResetThread()}
+            data-testid="analyst-new-chat-btn"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] disabled:opacity-50"
+          >
+            {resettingThread ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RotateCcw className="h-3.5 w-3.5" />
+            )}
+            <span>{pick("Cuộc trò chuyện mới", "New chat")}</span>
+          </button>
         </div>
 
         {/* Technical SSE Node Pipeline Strip — ONLY in Sandbox or Engineer Mode */}
@@ -245,7 +501,8 @@ export function AnalystScreen({
                     "h-2 w-2 rounded-full",
                     streaming &&
                       (currentNode?.includes("typed_tools") ||
-                        currentNode?.includes("safe_sql"))
+                        currentNode?.includes("safe_sql") ||
+                        currentNode?.includes("propose_action"))
                       ? "bg-[var(--accent-signal)] animate-signal-dot"
                       : middleDone
                         ? "bg-[var(--accent-safe)]"
@@ -257,7 +514,8 @@ export function AnalystScreen({
                     middleDone ||
                     (streaming &&
                       (currentNode?.includes("typed_tools") ||
-                        currentNode?.includes("safe_sql")))
+                        currentNode?.includes("safe_sql") ||
+                        currentNode?.includes("propose_action")))
                       ? "text-[var(--fg-primary)] font-medium"
                       : "text-[var(--fg-muted)]"
                   }
@@ -295,24 +553,32 @@ export function AnalystScreen({
       </section>
 
       {/* Conversation Stream */}
-      <section aria-label={pick("Hội thoại Trợ lý AI", "Analyst Conversation")} className="space-y-4">
-        {messages.length === 0 ? (
+      <section
+        aria-label={pick("Hội thoại Trợ lý AI", "Copilot Conversation")}
+        className="space-y-4"
+      >
+        {loadingThread ? (
+          <div className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 flex items-center gap-2.5 text-xs text-[var(--fg-muted)]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>{pick("Đang tải cuộc trò chuyện...", "Loading conversation...")}</span>
+          </div>
+        ) : messages.length === 0 ? (
           <div className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2.5">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-[var(--accent-safe)]" />
               <span className="text-xs font-semibold text-[var(--fg-primary)]">
                 {showTelemetry
                   ? pick(
-                      "Trợ lý tài chính · Số liệu chính xác 100%",
-                      "Financial Analyst · Verifiable Grounded Data"
+                      "Trợ lý tài chính · 100% số liệu thật & Thẻ xác nhận",
+                      "Action Copilot · Grounded Data & HITL Cards"
                     )
-                  : pick("Hỏi về chi tiêu của bạn", "Ask about your spending")}
+                  : pick("Hỏi đáp & hành động nhanh", "Ask & take action")}
               </span>
             </div>
             <p className="text-sm leading-relaxed text-[var(--fg-secondary)]">
               {pick(
-                "Hỏi bằng tiếng Việt, tiếng Anh hoặc tiếng Nhật. Ví dụ: hôm nay tiêu an toàn được bao nhiêu, tháng này ăn uống hết bao nhiêu, hay có gói đăng ký nào sắp tự trừ tiền không.",
-                "Ask in Vietnamese, English, or Japanese. Check how much is safe to spend today, compare JPY vs VND spending, or find recurring bills before they renew."
+                "Hỏi chi tiêu theo tháng, so sánh tháng này với tháng trước, tìm giao dịch, hoặc nhắn trực tiếp để ghi chi tiêu, sửa danh mục và cập nhật mục tiêu tiết kiệm (mọi thay đổi đều có thẻ xác nhận).",
+                "Ask about spending, compare months, search transactions, or tell me to log an expense, recategorize a charge, or update your savings target — always with a confirmation card."
               )}
             </p>
           </div>
@@ -331,6 +597,25 @@ export function AnalystScreen({
 
               const resp = msg.response;
               const respBaseCcy = resp?.base_currency || baseCurrency;
+              const proposalCard = msg.actionProposal ?? resp?.action_proposal ?? null;
+              const comparisonDelta = (resp?.data?.comparison_delta ?? null) as {
+                current_period?: {
+                  label?: string;
+                  start_date?: string;
+                  end_date?: string;
+                  total_net_spending_base?: string;
+                };
+                baseline_period?: {
+                  label?: string;
+                  start_date?: string;
+                  end_date?: string;
+                  total_net_spending_base?: string;
+                };
+                diff_amount?: string;
+                diff_pct?: string | null;
+                direction?: string;
+              } | null;
+
               const miniBarItems = resp
                 ? extractMiniBarItems(resp.data, resp.table_rows, respBaseCcy, lang, categories)
                 : [];
@@ -342,8 +627,10 @@ export function AnalystScreen({
               const showMiniBar = Boolean(
                 resp &&
                   !showSafeToSpend &&
+                  !proposalCard &&
                   resp.tool_name !== "detect_recurring_subscriptions" &&
                   resp.tool_name !== "detect_spending_anomalies" &&
+                  resp.tool_name !== "search_transactions" &&
                   (resp.tool_name === "get_spending_breakdown" ||
                     miniBarItems.length > 0)
               );
@@ -355,14 +642,18 @@ export function AnalystScreen({
               );
               const hasTableData = Boolean(
                 resp &&
+                  !proposalCard &&
                   resp.table_columns.length > 0 &&
                   resp.table_rows.length > 0
               );
               const hasSpecializedVisual =
-                showSafeToSpend || showMiniBar || showSubscriptions || showAnomalies;
+                showSafeToSpend ||
+                showMiniBar ||
+                showSubscriptions ||
+                showAnomalies ||
+                Boolean(comparisonDelta) ||
+                Boolean(proposalCard);
 
-              // Only auto-render table for ad-hoc tabular queries without a specialized visual card;
-              // otherwise keep raw table tucked behind a subtle "Xem bảng chi tiết" toggle!
               const tableExpanded = Boolean(expandedTables[msg.id]);
               const renderTableDirectly = hasTableData && !hasSpecializedVisual;
               const showTableToggle = hasTableData && hasSpecializedVisual;
@@ -373,7 +664,7 @@ export function AnalystScreen({
                   data-testid="analyst-assistant-msg"
                   className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-3"
                 >
-                  <p className="text-sm leading-relaxed text-[var(--fg-primary)]">
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--fg-primary)]">
                     {msg.text}
                   </p>
 
@@ -381,6 +672,64 @@ export function AnalystScreen({
                     <p className="font-mono text-xs text-[var(--accent-warn)]">
                       {msg.error}
                     </p>
+                  )}
+
+                  {/* Strict Propose-then-Confirm HITL Action Card */}
+                  {proposalCard && (
+                    <ActionProposalCard
+                      token={token}
+                      proposal={proposalCard}
+                      baseCurrency={respBaseCcy}
+                      onUpdated={(updated) => handleProposalUpdated(msg.id, updated)}
+                      onConfirmed={() => void handleProposalConfirmed()}
+                      onToast={onToast}
+                    />
+                  )}
+
+                  {/* Deterministic Period Comparison Strip */}
+                  {comparisonDelta?.current_period && comparisonDelta?.baseline_period && (
+                    <div
+                      data-testid="period-comparison-card"
+                      className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="micro-label">
+                          {pick("SO SÁNH 2 KỲ", "PERIOD COMPARISON")}
+                        </span>
+                        {comparisonDelta.diff_amount !== undefined && (
+                          <span
+                            className={cn(
+                              "font-mono text-xs font-semibold tabular-nums whitespace-nowrap",
+                              toNumeric(comparisonDelta.diff_amount) <= 0
+                                ? "text-[var(--accent-safe)]"
+                                : "text-[var(--accent-warn)]"
+                            )}
+                          >
+                            {formatMoney(comparisonDelta.diff_amount, respBaseCcy, {
+                              signed: true,
+                            })}
+                            {comparisonDelta.diff_pct ? ` (${comparisonDelta.diff_pct}%)` : ""}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs tabular-nums whitespace-nowrap">
+                        <span className="text-[var(--fg-muted)]">
+                          {comparisonDelta.baseline_period.label}:{" "}
+                          {formatMoney(
+                            comparisonDelta.baseline_period.total_net_spending_base,
+                            respBaseCcy
+                          )}
+                        </span>
+                        <ArrowRight className="h-3 w-3 text-[var(--fg-muted)]" />
+                        <span className="font-semibold text-[var(--fg-primary)]">
+                          {comparisonDelta.current_period.label}:{" "}
+                          {formatMoney(
+                            comparisonDelta.current_period.total_net_spending_base,
+                            respBaseCcy
+                          )}
+                        </span>
+                      </div>
+                    </div>
                   )}
 
                   {/* Declarative UI Block 1: SafeToSpendBlock */}
@@ -417,7 +766,7 @@ export function AnalystScreen({
                     />
                   )}
 
-                  {/* Declarative UI Block 5: GroundedTableCard (auto for ad-hoc tables, optional toggle otherwise) */}
+                  {/* Declarative UI Block 5: GroundedTableCard */}
                   {resp && renderTableDirectly && (
                     <GroundedTableCard
                       columns={resp.table_columns}
@@ -467,8 +816,17 @@ export function AnalystScreen({
               );
             })}
 
-            {/* Calm consumer streaming status line (ONLY while streaming when !showTelemetry) */}
-            {streaming && !showTelemetry && (
+            {/* Live streamed text preview bubble */}
+            {streaming && streamingText && (
+              <article className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+                <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--fg-primary)]">
+                  {streamingText}
+                </p>
+              </article>
+            )}
+
+            {/* Calm consumer streaming status line */}
+            {streaming && !streamingText && !showTelemetry && (
               <div
                 data-testid="analyst-calm-status"
                 className="inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs text-[var(--fg-secondary)]"
@@ -482,14 +840,14 @@ export function AnalystScreen({
           </div>
         )}
 
-        {/* Thumb-friendly Starter Prompt Chips with subtle right-edge scroll fade */}
+        {/* Thumb-friendly Starter Prompt Chips */}
         <div className="relative">
           <div className="flex gap-2 overflow-x-auto pb-1 pr-6 no-scrollbar">
             {starterChips.map((chip) => (
               <button
                 key={chip}
                 type="button"
-                disabled={streaming}
+                disabled={streaming || transcribing}
                 onClick={() => void sendQuestion(chip)}
                 data-testid="analyst-starter-chip"
                 className="min-h-[44px] shrink-0 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-xs font-medium text-[var(--fg-secondary)] transition-colors hover:border-[var(--fg-primary)] hover:text-[var(--fg-primary)] disabled:opacity-50"
@@ -504,39 +862,75 @@ export function AnalystScreen({
           />
         </div>
 
-        {/* Analyst Chat Input Bar */}
+        {/* Analyst Chat Input Bar with Inline Voice Mic */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void sendQuestion(input);
           }}
-          className="flex items-center gap-2 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1.5 pl-4 focus-within:border-[var(--fg-primary)]"
+          className="flex items-center gap-1.5 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1.5 pl-4 focus-within:border-[var(--fg-primary)]"
         >
           <Input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder={pick(
-              "Hỏi bằng tiếng Việt, Nhật hoặc Anh...",
-              "Ask in English, Vietnamese, or Japanese..."
-            )}
+            placeholder={
+              recording
+                ? pick("Đang ghi âm... bấm nút dừng để gửi", "Listening... tap stop to send")
+                : transcribing
+                  ? pick("Đang chuyển giọng nói...", "Transcribing voice...")
+                  : pick(
+                      "Hỏi chi tiêu hoặc nhắn để ghi/sửa giao dịch...",
+                      "Ask about spending or log/update a transaction..."
+                    )
+            }
             data-testid="analyst-chat-input"
-            disabled={streaming}
+            disabled={streaming || recording || transcribing}
             className="min-h-[44px] border-0 bg-transparent px-0 py-0 text-sm focus-visible:border-0"
           />
+
+          <button
+            type="button"
+            disabled={streaming || transcribing}
+            onClick={() => void handleToggleVoice()}
+            aria-label={
+              recording
+                ? pick("Dừng ghi âm và gửi", "Stop recording and send")
+                : pick("Hỏi bằng giọng nói", "Ask by voice")
+            }
+            data-testid="analyst-voice-mic-btn"
+            className={cn(
+              "inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors disabled:opacity-50",
+              recording
+                ? "border-[var(--accent-signal)] bg-[var(--accent-signal)]/10 text-[var(--accent-signal)]"
+                : "border-transparent text-[var(--fg-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--fg-primary)]"
+            )}
+          >
+            {transcribing ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : recording ? (
+              <span className="relative inline-flex items-center justify-center">
+                <Square className="h-3.5 w-3.5 fill-current" />
+                <span className="absolute -top-2 -right-2 h-2 w-2 rounded-full bg-[var(--accent-signal)] animate-signal-dot" />
+              </span>
+            ) : (
+              <Mic className="h-4 w-4" />
+            )}
+          </button>
+
           <Button
             type="submit"
             size="icon"
-            disabled={streaming || !input.trim()}
+            disabled={streaming || recording || transcribing || !input.trim()}
             aria-label={pick("Gửi câu hỏi", "Send question")}
             data-testid="analyst-chat-submit"
-            className="shrink-0"
+            className="min-h-[44px] min-w-[44px] shrink-0"
           >
             <ArrowUp className="h-4 w-4" />
           </Button>
         </form>
       </section>
 
-      {/* Auto-Forward Setup (Collapsible, beginner-friendly & honest about VN banks) */}
+      {/* Auto-Forward Setup */}
       <AutoForwardSetup
         token={token}
         user={user}

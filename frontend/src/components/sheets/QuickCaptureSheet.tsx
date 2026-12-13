@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { AlertCircle, Camera, Images, Mic, Send, Upload } from "lucide-react";
+import { AlertCircle, Camera, FileSpreadsheet, Mic, Send, Upload } from "lucide-react";
 import {
   Drawer,
   DrawerContent,
@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/drawer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ingestMultimodal } from "@/lib/api";
+import { ingestMultimodal, ingestStatement } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { IngestResult } from "@/lib/types";
 
@@ -39,8 +39,8 @@ export function QuickCaptureSheet({
   const [quickText, setQuickText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const screenshotInputRef = useRef<HTMLInputElement | null>(null);
   const receiptInputRef = useRef<HTMLInputElement | null>(null);
+  const statementInputRef = useRef<HTMLInputElement | null>(null);
   const textInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -53,37 +53,40 @@ export function QuickCaptureSheet({
     return undefined;
   }, [open, initialFocus]);
 
-  const handleImageUpload = async (
-    channel: "batch_screenshot" | "receipt_photo",
+  const handleFileUpload = async (
+    channel: "receipt_photo" | "csv_pdf",
     file: File | undefined
   ) => {
     if (!file) return;
+    if (channel === "receipt_photo" && file.size > 15 * 1024 * 1024) {
+      setError(
+        pick("Ảnh vượt quá giới hạn 15MB.", "Image exceeds the 15MB limit.")
+      );
+      return;
+    }
     setBusyLane(channel);
     setError(null);
     try {
-      const res = await ingestMultimodal(token, {
-        channel,
-        file,
-        filename: file.name,
-        source_hint:
-          channel === "batch_screenshot"
-            ? baseCurrency === "VND"
-              ? "VCB/MoMo"
-              : "PayPay/PASMO"
-            : undefined,
-      });
+      const res =
+        channel === "csv_pdf"
+          ? await ingestStatement(token, file)
+          : await ingestMultimodal(token, {
+              channel: "receipt_photo",
+              file,
+              filename: file.name,
+            });
       await onCaptured(
         res,
-        channel === "batch_screenshot"
-          ? pick("Ảnh chụp lịch sử", "History screenshot")
-          : pick("Hóa đơn", "Receipt")
+        channel === "receipt_photo"
+          ? pick("Hóa đơn / Chuyển khoản", "Receipt / Transfer")
+          : pick("Sao kê CSV / PDF", "CSV / PDF statement")
       );
       onOpenChange(false);
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : pick("Không thể đọc ảnh lúc này.", "Could not process image.")
+          : pick("Không thể xử lý tệp lúc này.", "Could not process file.")
       );
     } finally {
       setBusyLane(null);
@@ -160,23 +163,25 @@ export function QuickCaptureSheet({
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent dotMatrix>
         <input
-          ref={screenshotInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            void handleImageUpload("batch_screenshot", e.target.files?.[0]);
-            e.target.value = "";
-          }}
-        />
-        <input
           ref={receiptInputRef}
           type="file"
           accept="image/*"
           capture="environment"
+          data-testid="sheet-receipt-input"
           className="hidden"
           onChange={(e) => {
-            void handleImageUpload("receipt_photo", e.target.files?.[0]);
+            void handleFileUpload("receipt_photo", e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+        <input
+          ref={statementInputRef}
+          type="file"
+          accept=".csv,.pdf,text/csv,application/pdf"
+          data-testid="sheet-statement-input"
+          className="hidden"
+          onChange={(e) => {
+            void handleFileUpload("csv_pdf", e.target.files?.[0]);
             e.target.value = "";
           }}
         />
@@ -191,7 +196,7 @@ export function QuickCaptureSheet({
           <DrawerTitle>
             {initialFocus === "text"
               ? pick("Ghi nhanh 1 khoản chi", "Log a quick expense")
-              : pick("Chọn ảnh lịch sử giao dịch", "Drop a transaction history screenshot")}
+              : pick("Chụp hóa đơn hoặc nhập sao kê", "Scan a receipt or import statement")}
           </DrawerTitle>
           <DrawerDescription>
             {initialFocus === "text"
@@ -200,8 +205,8 @@ export function QuickCaptureSheet({
                   "Type naturally like a text message — JPY and VND both work in the same line."
                 )
               : pick(
-                  "Tải lên 1 ảnh chụp lịch sử từ PayPay, PASMO, Suica, VCB, TPBank hoặc MoMo để đọc cùng lúc 8–15 giao dịch.",
-                  "Upload one history screenshot from PayPay, PASMO, Suica, VCB, TPBank, or MoMo to extract 8–15 rows at once."
+                  "Chọn 1 ảnh hóa đơn / biên lai chuyển khoản đơn lẻ (1 ảnh = 1 giao dịch), hoặc nhập file sao kê CSV / PDF.",
+                  "Pick 1 receipt or transfer photo (1 image = 1 transaction), or upload a CSV / PDF bank statement."
                 )}
           </DrawerDescription>
         </DrawerHeader>
@@ -209,47 +214,47 @@ export function QuickCaptureSheet({
         <div className="space-y-4" data-testid="quick-capture-sheet-body">
           {initialFocus === "text" && quickTextForm}
 
-          {/* Tactile Screenshot Dropzone / Picker */}
+          {/* Primary Single Receipt / Transfer Dropzone */}
           <button
             type="button"
             disabled={busyLane !== null}
-            onClick={() => screenshotInputRef.current?.click()}
-            data-testid="quick-capture-pick-screenshot"
+            onClick={() => receiptInputRef.current?.click()}
+            data-testid="quick-capture-pick-receipt"
             className="flex min-h-[112px] w-full flex-col items-center justify-center gap-2 rounded-[16px] border border-dashed border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-4 text-center transition-colors hover:border-[var(--fg-primary)] disabled:opacity-50"
           >
             <div className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-              {busyLane === "batch_screenshot" ? (
+              {busyLane === "receipt_photo" ? (
                 <Upload className="h-5 w-5 text-[var(--accent-safe)] animate-pulse" />
               ) : (
-                <Images className="h-5 w-5 text-[var(--fg-primary)]" />
+                <Camera className="h-5 w-5 text-[var(--fg-primary)]" />
               )}
             </div>
             <div>
               <p className="text-sm font-semibold text-[var(--fg-primary)]">
-                {busyLane === "batch_screenshot"
-                  ? pick("Đang đọc giao dịch từ ảnh...", "Reading rows from image...")
-                  : pick("Chọn ảnh lịch sử giao dịch", "Choose History Screenshot")}
+                {busyLane === "receipt_photo"
+                  ? pick("Đang đọc hóa đơn...", "Reading receipt...")
+                  : pick("Chụp / chọn 1 ảnh hóa đơn", "Pick 1 Receipt / Transfer Photo")}
               </p>
               <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
-                PAYPAY · PASMO · VCB · MOMO · PNG / JPG
+                1 IMAGE = 1 TX · JP RECEIPT · PAYPAY · VIETQR
               </p>
             </div>
           </button>
 
-          {/* Secondary Quick Lanes: Receipt Photo & 3s Voice */}
+          {/* Secondary Quick Lanes: CSV/PDF Statement & 3s Voice */}
           <div className="grid grid-cols-2 gap-2.5">
             <Button
               type="button"
               variant="outline"
               disabled={busyLane !== null}
-              onClick={() => receiptInputRef.current?.click()}
+              onClick={() => statementInputRef.current?.click()}
               className="justify-start rounded-[12px] px-3.5 text-xs font-medium"
             >
-              <Camera className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
+              <FileSpreadsheet className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
               <span className="truncate">
-                {busyLane === "receipt_photo"
-                  ? pick("Đang đọc...", "Reading...")
-                  : pick("Chụp hóa đơn", "Receipt Photo")}
+                {busyLane === "csv_pdf"
+                  ? pick("Đang nhập...", "Importing...")
+                  : pick("Sao kê CSV / PDF", "CSV / PDF")}
               </span>
             </Button>
 

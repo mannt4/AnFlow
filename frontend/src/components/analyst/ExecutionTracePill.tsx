@@ -14,9 +14,11 @@ export function ExecutionTracePill({ response }: ExecutionTracePillProps) {
   const label =
     response.tool_badge === "sandboxed_sql"
       ? "SANDBOXED SQL · RLS"
-      : response.tool_badge === "typed_tool"
-        ? "TYPED TOOL · 0% LLM MATH"
-        : "GUIDANCE · DETERMINISTIC";
+      : response.tool_badge === "action_proposal"
+        ? "HITL ACTION · PROPOSE-THEN-CONFIRM"
+        : response.tool_badge === "typed_tool"
+          ? "TYPED TOOL · 0% LLM MATH"
+          : "GUIDANCE · GROUNDED";
 
   const latencyMs = response.langfuse_metadata?.latency_ms;
 

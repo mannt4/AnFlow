@@ -33,6 +33,9 @@ export const FALLBACK_CATEGORIES: Record<string, { vi: string; en: string }> = {
   other_income: { vi: "Thu nhập khác", en: "Other Income" },
   internal_transfer: { vi: "Chuyển khoản nội bộ", en: "Internal Transfer" },
   card_repayment: { vi: "Thanh toán thẻ tín dụng", en: "Credit Card Payment" },
+  investment_savings: { vi: "Đầu tư & Tiết kiệm", en: "Investments & Savings" },
+  ewallet_topup: { vi: "Nạp ví & Thẻ tàu", en: "E-Wallet & Transit Top-up" },
+  p2p_settlement: { vi: "Chia tiền & Bạn bè", en: "Split Bill & P2P" },
   balance_adjustment: { vi: "Điều chỉnh số dư", en: "Balance Adjustment" },
 };
 
@@ -117,6 +120,17 @@ export function localizeAccountType(accountType: string, lang: Lang): string {
       return lang === "vi" ? "Tiền mặt" : "Cash";
     default:
       return accountType.replace(/_/g, " ");
+  }
+}
+
+export function localizeUsageMode(usageMode: string | undefined, lang: Lang): string {
+  switch ((usageMode || "daily").toLowerCase()) {
+    case "occasional_trip":
+      return lang === "vi" ? "Khi về VN / Du lịch" : "Trips / Occasional";
+    case "savings_investment":
+      return lang === "vi" ? "Đầu tư / Tích lũy" : "Savings & Investing";
+    default:
+      return lang === "vi" ? "Hàng ngày" : "Daily";
   }
 }
 

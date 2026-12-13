@@ -8,6 +8,7 @@ from collections import defaultdict
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -17,6 +18,39 @@ from app.db.models import Account, Category, Transaction, User
 from app.ledger.fx_service import FxService, quantize_money
 
 _CARD_DIGITS_RE = re.compile(r"(\d{4})")
+
+
+def resolve_user_tz(tz_name: str | None) -> ZoneInfo:
+    """Resolve user timezone safely, defaulting to Asia/Tokyo."""
+    try:
+        return ZoneInfo((tz_name or "Asia/Tokyo").strip() or "Asia/Tokyo")
+    except Exception:
+        return ZoneInfo("Asia/Tokyo")
+
+
+def user_today(tz_name: str | None, now_utc: datetime | None = None) -> date:
+    """Return current calendar date in the user's local timezone."""
+    tz = resolve_user_tz(tz_name)
+    ref = now_utc or datetime.now(UTC)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=UTC)
+    return ref.astimezone(tz).date()
+
+
+def local_day_bounds_utc(
+    start_date: date,
+    end_date: date,
+    tz_name: str | None,
+) -> tuple[datetime, datetime]:
+    """Convert inclusive local calendar `[start_date, end_date]` into exact UTC timestamps."""
+    tz = resolve_user_tz(tz_name)
+    start_utc = datetime(
+        start_date.year, start_date.month, start_date.day, 0, 0, 0, 0, tzinfo=tz
+    ).astimezone(UTC)
+    end_utc = datetime(
+        end_date.year, end_date.month, end_date.day, 23, 59, 59, 999999, tzinfo=tz
+    ).astimezone(UTC)
+    return start_utc, end_utc
 
 
 class SpendingGroupBucket(BaseModel):
@@ -46,6 +80,7 @@ class SpendingBreakdownResult(BaseModel):
     excluded_transfers_count: int
     excluded_duplicates_count: int
     excluded_adjustments_count: int
+    excluded_trip_accounts_count: int = 0
     buckets: list[SpendingGroupBucket] = Field(default_factory=list)
 
 
@@ -55,16 +90,15 @@ class LedgerService:
     def __init__(self, fx_service: FxService | None = None) -> None:
         self._fx = fx_service or FxService()
 
-    async def match_account_from_hint(
+    def match_account_from_accounts(
         self,
-        session: AsyncSession,
+        accounts: list[Account],
         *,
         account_hint: str | None,
         currency: str,
         sender_domain: str | None = None,
     ) -> Account | None:
-        """Resolve an existing user account from `[CARD_9012]`, institution, or account name."""
-        accounts = list((await session.execute(select(Account))).scalars().all())
+        """Pure in-memory matcher against preloaded user accounts (O(1) SQL for batches)."""
         if not accounts:
             return None
 
@@ -104,6 +138,23 @@ class LedgerService:
 
         return None
 
+    async def match_account_from_hint(
+        self,
+        session: AsyncSession,
+        *,
+        account_hint: str | None,
+        currency: str,
+        sender_domain: str | None = None,
+    ) -> Account | None:
+        """Resolve an existing user account from `[CARD_9012]`, institution, or account name."""
+        accounts = list((await session.execute(select(Account))).scalars().all())
+        return self.match_account_from_accounts(
+            accounts,
+            account_hint=account_hint,
+            currency=currency,
+            sender_domain=sender_domain,
+        )
+
     async def get_spending_breakdown(
         self,
         session: AsyncSession,
@@ -113,21 +164,28 @@ class LedgerService:
         end_date: date,
         group_by: Literal["category", "merchant", "currency", "day"] = "category",
         currency_mode: Literal["base", "original"] = "base",
+        include_trip_accounts: bool = False,
     ) -> SpendingBreakdownResult:
-        """Aggregate spending excluding `transfer`, `adjustment`, and `merged_duplicate`."""
+        """Aggregate spending in user's local timezone excluding transfers/adjustments/dups."""
         user_row = (
             await session.execute(select(User).where(User.id == user_id))
         ).scalar_one_or_none()
         if user_row is None:
             raise ValueError(f"User not found: {user_id}")
         base_currency = user_row.base_currency.upper()
+        tz = resolve_user_tz(user_row.timezone)
 
         cats = {c.id: c for c in (await session.execute(select(Category))).scalars().all()}
+        trip_account_ids: set[uuid.UUID] = set()
+        if not include_trip_accounts:
+            accounts = list((await session.execute(select(Account))).scalars().all())
+            trip_account_ids = {
+                a.id
+                for a in accounts
+                if getattr(a, "usage_mode", "daily") == "occasional_trip"
+            }
 
-        start_dt = datetime(start_date.year, start_date.month, start_date.day, 0, 0, 0, tzinfo=UTC)
-        end_dt = datetime(
-            end_date.year, end_date.month, end_date.day, 23, 59, 59, 999999, tzinfo=UTC
-        )
+        start_dt, end_dt = local_day_bounds_utc(start_date, end_date, user_row.timezone)
 
         tx_rows = (
             (
@@ -148,6 +206,7 @@ class LedgerService:
         excluded_transfers = 0
         excluded_duplicates = 0
         excluded_adjustments = 0
+        excluded_trip = 0
 
         # Group key: (key, label, currency)
         gross_map: dict[tuple[str, str, str], Decimal] = defaultdict(lambda: Decimal("0.0000"))
@@ -167,6 +226,9 @@ class LedgerService:
                 continue
             if tx.tx_type not in ("expense", "refund"):
                 continue
+            if not include_trip_accounts and tx.account_id in trip_account_ids:
+                excluded_trip += 1
+                continue
 
             amt_base = quantize_money(Decimal(tx.amount_base))
             amt_display = (
@@ -185,8 +247,13 @@ class LedgerService:
             elif group_by == "currency":
                 g_key = tx.currency_original.upper()
                 g_label = tx.currency_original.upper()
-            else:  # day
-                day_str = tx.occurred_at.date().isoformat()
+            else:  # day (in user's local timezone!)
+                occ_local = (
+                    tx.occurred_at.replace(tzinfo=UTC)
+                    if tx.occurred_at.tzinfo is None
+                    else tx.occurred_at
+                ).astimezone(tz)
+                day_str = occ_local.date().isoformat()
                 g_key = day_str
                 g_label = day_str
 
@@ -248,5 +315,6 @@ class LedgerService:
             excluded_transfers_count=excluded_transfers,
             excluded_duplicates_count=excluded_duplicates,
             excluded_adjustments_count=excluded_adjustments,
+            excluded_trip_accounts_count=excluded_trip,
             buckets=buckets,
         )

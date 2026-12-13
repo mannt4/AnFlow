@@ -131,12 +131,19 @@ Allowed PostgreSQL tables & views (PostgreSQL RLS is AUTOMATICALLY enforced for 
 2. `transactions`:
    columns: id, user_id, account_id, tx_type, amount_original, currency_original,
    fx_rate_to_base, amount_base, occurred_at, merchant_raw_sanitized, merchant_normalized,
-   category_id, transfer_group_id, primary_tx_id, source_channel, confidence_score, status
+   category_id, transfer_group_id, primary_tx_id, source_channel, confidence_score, status,
+   metadata_json
 3. `accounts`:
-   columns: id, user_id, name, institution, currency, account_type, last4_masked,
+   columns: id, user_id, name, institution, currency, account_type,
+   usage_mode ('daily'|'occasional_trip'|'savings_investment'), last4_masked,
    current_balance, last_reconciled_at
 4. `categories`:
    columns: id, user_id, slug, name_en, name_vi, name_ja, icon, kind
+   (system slugs include food_dining, groceries, convenience_store, transport, housing_rent,
+   utilities, shopping, health_medical, entertainment, subscriptions, education, family_support,
+   travel, fees_fx, other_expense, salary, freelance_bonus, refund_cashback, other_income,
+   internal_transfer, card_repayment, investment_savings, ewallet_topup, p2p_settlement,
+   balance_adjustment)
 5. `recurring_obligations`:
    columns: id, user_id, name, merchant_pattern, amount, currency, cadence, next_due_date,
    is_confirmed, detected_by
@@ -145,7 +152,8 @@ Allowed PostgreSQL tables & views (PostgreSQL RLS is AUTOMATICALLY enforced for 
 
 RULES:
 - Output STRICTLY ONE read-only PostgreSQL `SELECT` statement.
-- NEVER modify data, NEVER reference `pg_catalog`, `information_schema`, or `users`.
+- NEVER modify data, NEVER reference `pg_catalog`, `information_schema`, `users`,
+  `agent_threads`, `agent_messages`, or `agent_action_proposals`.
 - Always exclude `status = 'merged_duplicate'` and `tx_type = 'transfer'` from spending sums.
 - Always include `LIMIT <= 100`.
 """

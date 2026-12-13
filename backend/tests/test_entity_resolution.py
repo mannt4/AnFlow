@@ -212,11 +212,11 @@ async def test_batch_csv_and_screenshot_dedup_against_existing_paypay_card_email
     assert by_merchant["SEVEN-ELEVEN SHIBUYA"].status == "auto_confirmed"
     assert by_merchant["SEVEN-ELEVEN SHIBUYA"].primary_tx_id is None
 
-    # 3. Also test PayPay batch_screenshot containing the same email tx -> idempotent dedup!
+    # 3. Also test PayPay receipt_photo containing the same email tx -> idempotent dedup!
     import json
 
     shot_payload = {
-        "source_channel": "batch_screenshot",
+        "source_channel": "receipt_photo",
         "is_financial_document": True,
         "items": [
             {
@@ -234,7 +234,7 @@ async def test_batch_csv_and_screenshot_dedup_against_existing_paypay_card_email
     fake_png = b"\x89PNG\r\n\x1a\nANFLOW_MOCK_JSON:" + json.dumps(shot_payload).encode("utf-8")
     shot_res = await service.ingest_multimodal(
         user_id=user_a.id,
-        channel="batch_screenshot",
+        channel="receipt_photo",
         file_bytes=fake_png,
         mime_type="image/png",
         source_hint="paypay",

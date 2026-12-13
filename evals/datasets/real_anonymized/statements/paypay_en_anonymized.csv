@@ -1,0 +1,7 @@
+﻿Date & Time (JST),Amount Outgoing (Yen),Amount Incoming (Yen),Amount Outgoing Overseas,Currency,Exchange Rate (Yen),Country,Transaction Details,Business Name,Method,Notes,Transaction ID
+2026/10/02 09:15:00,"2,850",-,-,-,-,-,Bill Payment,東京都水道局,PayPay Balance,-,TXN9000000001
+2026/10/03 10:05:12,"1,980",-,13.00,USD,152.31,US,Payment,CLOUD STORAGE SUB,Credit VISA 4242,-,TXN9000000002
+2026/10/04 12:30:00,-,15,-,-,-,-,"Points, Balance Earned",セブン-イレブン - 新宿区西新宿1-2-3,PayPay Point,-,TXN9000000003
+2026/10/04 12:30:00,"1,500",-,-,-,-,-,Payment,セブン-イレブン - 新宿区西新宿1-2-3,"PayPay Point (15yen), Credit VISA 4242 (1,485yen)",-,TXN9000000003
+2026/10/05 18:20:00,"3,200",-,-,-,-,-,Payment,ONLINE APP STORE,PayPay Balance,-,TXN9000000004
+2026/10/06 11:00:00,-,"3,200",-,-,-,-,Refund,ONLINE APP STORE,PayPay Balance,-,TXN9000000004

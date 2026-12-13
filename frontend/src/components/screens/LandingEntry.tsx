@@ -5,7 +5,7 @@ import { ArrowRight, ArrowLeftRight, Moon, Scale, Shield, Sun } from "lucide-rea
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { loginDevUser, startSandbox } from "@/lib/api";
+import { loginDevUser, startGuestSession, startSandbox } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { AuthTokenResponse, SandboxStartResponse } from "@/lib/types";
 
@@ -22,10 +22,31 @@ export function LandingEntry({
 }: LandingEntryProps) {
   const { lang, toggleLang, pick } = useI18n();
   const [launchingDemo, setLaunchingDemo] = useState(false);
+  const [startingGuest, setStartingGuest] = useState(false);
   const [showSignIn, setShowSignIn] = useState(false);
   const [email, setEmail] = useState("");
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handleStartGuest = async () => {
+    setStartingGuest(true);
+    setError(null);
+    try {
+      const res = await startGuestSession();
+      onAuthenticated(res);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : pick(
+              "Không thể khởi tạo phiên lúc này. Vui lòng thử lại.",
+              "Could not start right now. Please try again."
+            )
+      );
+    } finally {
+      setStartingGuest(false);
+    }
+  };
 
   const handleLaunchDemo = async () => {
     setLaunchingDemo(true);
@@ -155,19 +176,60 @@ export function LandingEntry({
               </p>
             </div>
 
-            {/* Primary CTA for Real Users + Inline Clean Sign-In */}
+            {/* Primary Guest-First CTA (Zero Login Wall) + Returning-User Fast Path */}
             <div className="space-y-3">
+              <Button
+                type="button"
+                size="lg"
+                disabled={startingGuest || launchingDemo}
+                onClick={() => void handleStartGuest()}
+                data-testid="start-guest-onboarding-btn"
+                className="w-full justify-between px-5 text-sm font-semibold"
+              >
+                <span>
+                  {startingGuest
+                    ? pick("Đang chuẩn bị...", "Starting...")
+                    : pick("Bắt đầu ngay", "Get Started")}
+                </span>
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+
+              {/* Prominent Secondary CTA: Live Recruiter / Visitor Demo */}
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                onClick={() => void handleLaunchDemo()}
+                disabled={launchingDemo || startingGuest}
+                data-testid="launch-live-demo-btn"
+                className="h-auto min-h-[48px] w-full justify-between gap-2 px-4 py-3 text-left text-[13px] font-medium whitespace-normal sm:text-sm"
+              >
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-signal)] animate-signal-dot" />
+                  <span className="leading-snug">
+                    {launchingDemo
+                      ? pick("Đang chuẩn bị dữ liệu mẫu...", "Loading 90-day demo...")
+                      : pick(
+                          "Dùng thử bản Demo (Không cần đăng nhập)",
+                          "Launch Live Demo (No Sign-In)"
+                        )}
+                  </span>
+                </span>
+                <ArrowRight className="h-4 w-4 shrink-0" />
+              </Button>
+
+              {/* Subtle Returning-User Fast Path */}
               {!showSignIn ? (
-                <Button
-                  type="button"
-                  size="lg"
-                  onClick={() => setShowSignIn(true)}
-                  data-testid="open-email-signin-btn"
-                  className="w-full justify-between px-5 text-sm font-semibold"
-                >
-                  <span>{pick("Bắt đầu ngay", "Get Started")}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </Button>
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowSignIn(true)}
+                    data-testid="open-email-signin-btn"
+                    className="inline-flex min-h-[44px] items-center justify-center px-3 text-xs font-medium text-[var(--fg-secondary)] underline-offset-4 hover:text-[var(--fg-primary)] hover:underline"
+                  >
+                    {pick("Đã có tài khoản? Đăng nhập", "Already have an account? Sign in")}
+                  </button>
+                </div>
               ) : (
                 <form
                   onSubmit={handleSignIn}
@@ -175,7 +237,7 @@ export function LandingEntry({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[var(--fg-primary)]">
-                      {pick("Đăng nhập bằng Email", "Sign in with Email")}
+                      {pick("Đăng nhập tài khoản đã có", "Sign in to your account")}
                     </span>
                     <button
                       type="button"
@@ -203,34 +265,10 @@ export function LandingEntry({
                   >
                     {signingIn
                       ? pick("Đang mở sổ chi tiêu...", "Signing in...")
-                      : pick("Tiếp tục", "Continue")}
+                      : pick("Đăng nhập", "Sign in")}
                   </Button>
                 </form>
               )}
-
-              {/* Prominent Secondary CTA: Live Recruiter / Visitor Demo */}
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                onClick={() => void handleLaunchDemo()}
-                disabled={launchingDemo}
-                data-testid="launch-live-demo-btn"
-                className="h-auto min-h-[48px] w-full justify-between gap-2 px-4 py-3 text-left text-[13px] font-medium whitespace-normal sm:text-sm"
-              >
-                <span className="inline-flex min-w-0 items-center gap-2">
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-signal)] animate-signal-dot" />
-                  <span className="leading-snug">
-                    {launchingDemo
-                      ? pick("Đang chuẩn bị dữ liệu mẫu...", "Loading 90-day demo...")
-                      : pick(
-                          "Dùng thử bản Demo (Không cần đăng nhập)",
-                          "Launch Live Demo (No Sign-In)"
-                        )}
-                  </span>
-                </span>
-                <ArrowRight className="h-4 w-4 shrink-0" />
-              </Button>
 
               <p className="text-center text-[11px] leading-relaxed text-[var(--fg-muted)]">
                 {pick(
