@@ -4,6 +4,7 @@ import React from "react";
 import { Repeat } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { formatMoney, toNumeric } from "@/lib/format";
+import { localizeCadence, useI18n } from "@/lib/i18n";
 
 interface SubscriptionItem {
   merchant: string;
@@ -26,6 +27,7 @@ export function SubscriptionRadarCard({
   data,
   baseCurrency,
 }: SubscriptionRadarCardProps) {
+  const { lang, pick } = useI18n();
   const subs = Array.isArray(data.subscriptions)
     ? (data.subscriptions as SubscriptionItem[])
     : [];
@@ -41,19 +43,26 @@ export function SubscriptionRadarCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Repeat className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
-          <span className="micro-label">SUBSCRIPTION RADAR</span>
+          <span className="micro-label">
+            {pick("GÓI ĐĂNG KÝ ĐỊNH KỲ", "RECURRING SUBSCRIPTIONS")}
+          </span>
         </div>
         <span className="money-num text-xs font-medium text-[var(--fg-primary)]">
-          {formatMoney(monthlyEq, ccy)}/MO ·{" "}
+          {formatMoney(monthlyEq, ccy)}
+          {pick("/tháng", "/mo")} ·{" "}
           <span className="text-[var(--fg-muted)]">
-            {formatMoney(annualEst, ccy, { compact: true })}/YR
+            {formatMoney(annualEst, ccy, { compact: true })}
+            {pick("/năm", "/yr")}
           </span>
         </span>
       </div>
 
       {subs.length === 0 ? (
-        <p className="font-mono text-xs text-[var(--fg-muted)]">
-          No recurring charges detected in the lookback window.
+        <p className="text-xs text-[var(--fg-muted)]">
+          {pick(
+            "Chưa phát hiện gói đăng ký hay khoản trừ tiền định kỳ nào gần đây.",
+            "No recurring charges detected in your recent history."
+          )}
         </p>
       ) : (
         <div className="divide-y divide-[var(--border-hairline)] rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
@@ -69,12 +78,16 @@ export function SubscriptionRadarCard({
                     {sub.merchant}
                   </p>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <Badge variant="outline">{sub.cadence}</Badge>
+                    <Badge variant="outline">
+                      {localizeCadence(sub.cadence, lang)}
+                    </Badge>
                     <span className="font-mono text-[10px] text-[var(--fg-muted)]">
-                      NEXT {sub.predicted_next_due_date}
+                      {pick("Kế tiếp", "Next")} {sub.predicted_next_due_date}
                     </span>
                     {dueSoon && (
-                      <Badge variant="warn">IN {sub.days_until_due}D</Badge>
+                      <Badge variant="warn">
+                        {pick(`Còn ${sub.days_until_due} ngày`, `In ${sub.days_until_due}d`)}
+                      </Badge>
                     )}
                   </div>
                 </div>
@@ -83,8 +96,8 @@ export function SubscriptionRadarCard({
                     {formatMoney(sub.average_amount_original, sub.currency)}
                   </p>
                   {sub.is_ghost_candidate && !sub.is_confirmed_obligation && (
-                    <p className="font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--accent-warn)]">
-                      UNCONFIRMED
+                    <p className="mt-0.5 text-[10px] font-medium text-[var(--accent-warn)]">
+                      {pick("Chưa xác nhận", "Unconfirmed")}
                     </p>
                   )}
                 </div>

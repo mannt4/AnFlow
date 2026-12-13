@@ -12,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ingestMultimodal } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import type { IngestResult } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -29,7 +30,6 @@ const VOICE_PRESETS = [
 ];
 
 function createMinimalWavBlob(): Blob {
-  // Minimal 44-byte RIFF/WAVE header + 1600 bytes of silence for graceful fallback when mic is blocked
   const buffer = new ArrayBuffer(44 + 1600);
   const view = new DataView(buffer);
   const writeStr = (offset: number, str: string) => {
@@ -69,6 +69,7 @@ export function VoiceCaptureSheet({
   token,
   onCaptured,
 }: VoiceCaptureSheetProps) {
+  const { pick } = useI18n();
   const [isRecording, setIsRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [transcriptHint, setTranscriptHint] = useState("");
@@ -110,7 +111,7 @@ export function VoiceCaptureSheet({
         try {
           mediaRecorderRef.current.stop();
         } catch {
-          // ignore if recorder already stopped
+          // ignore
         }
       }
       stopStreams();
@@ -139,7 +140,10 @@ export function VoiceCaptureSheet({
       isStartingRef.current = false;
       holdStartedAtRef.current = null;
       setMicWarning(
-        "Browser microphone unavailable here. Use a VN/JP/EN phrase below to test the native audio endpoint."
+        pick(
+          "Trình duyệt này chưa hỗ trợ mic trực tiếp. Bạn có thể chọn hoặc gõ 1 câu mẫu bên dưới nhé.",
+          "Microphone is unavailable in this browser. Pick or type a sample phrase below."
+        )
       );
       return;
     }
@@ -194,7 +198,10 @@ export function VoiceCaptureSheet({
       isRecordingRef.current = false;
       holdStartedAtRef.current = null;
       setMicWarning(
-        "Microphone permission denied or unavailable. Enter or tap a VN/JP/EN sample phrase below."
+        pick(
+          "Chưa cấp quyền micro. Bạn có thể chọn nhanh 1 câu ví dụ bên dưới để thử.",
+          "Microphone permission denied or unavailable. Tap or enter a sample phrase below."
+        )
       );
     }
   };
@@ -217,7 +224,12 @@ export function VoiceCaptureSheet({
     const hint = (customText ?? transcriptHint).trim();
     const audioBlob = recordedBlob ?? createMinimalWavBlob();
     if (!recordedBlob && !hint) {
-      setMicWarning("Record a 3s clip or select a sample utterance below.");
+      setMicWarning(
+        pick(
+          "Hãy thu âm 3 giây hoặc chọn 1 câu mẫu bên dưới.",
+          "Record a 3-second clip or pick a sample phrase below."
+        )
+      );
       return;
     }
 
@@ -235,7 +247,11 @@ export function VoiceCaptureSheet({
       setTranscriptHint("");
       onOpenChange(false);
     } catch (err) {
-      setMicWarning(err instanceof Error ? err.message : "Voice extraction failed");
+      setMicWarning(
+        err instanceof Error
+          ? err.message
+          : pick("Không thể xử lý ghi âm.", "Could not process voice note.")
+      );
     } finally {
       setSubmitting(false);
     }
@@ -257,13 +273,19 @@ export function VoiceCaptureSheet({
               )}
             />
             <span className="micro-label">
-              {isRecording ? "RECORDING LIVE AUDIO" : "3S CODE-SWITCHED VOICE · VN / JP / EN"}
+              {isRecording
+                ? pick("ĐANG THU ÂM", "RECORDING")
+                : pick("GHI BẰNG GIỌNG NÓI · 3 GIÂY", "3S VOICE CAPTURE")}
             </span>
           </div>
-          <DrawerTitle>Hold-to-Talk Voice Capture</DrawerTitle>
+          <DrawerTitle>
+            {pick("Giữ để nói khoản chi", "Hold to Talk Voice Capture")}
+          </DrawerTitle>
           <DrawerDescription>
-            Speak naturally across Vietnamese, Japanese, and English. Multi-currency
-            clauses split into distinct JPY and VND transactions automatically.
+            {pick(
+              "Nói tự nhiên bằng tiếng Việt, tiếng Nhật hoặc tiếng Anh — AnFlow tự tách nhiều khoản Yên (¥) và VND (₫) cùng lúc.",
+              "Speak naturally in Vietnamese, Japanese, or English — multiple JPY and VND expenses are split automatically."
+            )}
           </DrawerDescription>
         </DrawerHeader>
 
@@ -300,7 +322,7 @@ export function VoiceCaptureSheet({
                 try {
                   e.currentTarget.setPointerCapture(e.pointerId);
                 } catch {
-                  // ignore if pointer capture is unsupported
+                  // ignore
                 }
                 if (isRecordingRef.current || isStartingRef.current) {
                   holdStartedAtRef.current = null;
@@ -335,7 +357,11 @@ export function VoiceCaptureSheet({
                   }
                 }
               }}
-              aria-label={isRecording ? "Stop recording" : "Hold or tap to record"}
+              aria-label={
+                isRecording
+                  ? pick("Dừng thu âm", "Stop recording")
+                  : pick("Giữ hoặc chạm để thu âm", "Hold or tap to record")
+              }
               className={cn(
                 "touch-none select-none flex h-16 w-16 items-center justify-center rounded-full border transition-all active:scale-95",
                 isRecording
@@ -349,19 +375,25 @@ export function VoiceCaptureSheet({
                 <Mic className="h-6 w-6" />
               )}
             </button>
-            <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.14em] text-[var(--fg-muted)]">
+            <p className="mt-3 text-xs font-medium text-[var(--fg-muted)]">
               {isRecording
-                ? "RELEASE OR TAP TO STOP"
+                ? pick("Thả tay hoặc chạm để dừng", "Release or tap to stop")
                 : recordedBlob
-                  ? `CLIP READY (${Math.max(1, Math.round(recordedBlob.size / 1024))} KB)`
-                  : "HOLD OR TAP MICROPHONE"}
+                  ? pick(
+                      `Đã thu âm (${Math.max(1, Math.round(recordedBlob.size / 1024))} KB)`,
+                      `Clip ready (${Math.max(1, Math.round(recordedBlob.size / 1024))} KB)`
+                    )
+                  : pick("Giữ hoặc chạm micro để nói", "Hold or tap microphone")}
             </p>
           </div>
 
-          {/* Optional transcript note / quick sandbox sample utterance */}
+          {/* Optional transcript note / quick sample utterance */}
           <div className="space-y-2">
-            <label htmlFor="voice-transcript-hint" className="micro-label block">
-              OPTIONAL TRANSCRIPT / OFFLINE SAMPLE
+            <label
+              htmlFor="voice-transcript-hint"
+              className="block text-xs font-medium text-[var(--fg-secondary)]"
+            >
+              {pick("Hoặc chọn / gõ câu nói mẫu", "Or try a sample phrase")}
             </label>
             <div className="flex gap-2">
               <Input
@@ -377,7 +409,7 @@ export function VoiceCaptureSheet({
                 className="shrink-0"
               >
                 <Send className="h-4 w-4" />
-                {submitting ? "..." : "Send"}
+                {submitting ? "..." : pick("Gửi", "Send")}
               </Button>
             </div>
 

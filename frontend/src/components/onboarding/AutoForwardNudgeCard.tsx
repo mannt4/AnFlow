@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { ArrowRight, Mail, X } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 
 interface AutoForwardNudgeCardProps {
   userId: string;
@@ -12,6 +13,7 @@ export function AutoForwardNudgeCard({
   userId,
   onOpenAutoForward,
 }: AutoForwardNudgeCardProps) {
+  const { pick } = useI18n();
   const storageKey = `anflow_autoforward_nudge_dismissed_${userId}`;
   const [dismissed, setDismissed] = useState(true);
 
@@ -29,7 +31,7 @@ export function AutoForwardNudgeCard({
 
   return (
     <aside
-      aria-label="Auto-Ingest Upgrade Nudge"
+      aria-label={pick("Gợi ý tự động ghi từ Email", "Auto-Log Email Upgrade")}
       data-testid="autoforward-nudge-card"
       className="flex items-start justify-between gap-2.5 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3"
     >
@@ -40,18 +42,23 @@ export function AutoForwardNudgeCard({
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-1.5">
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-safe)]" />
-            <span className="micro-label">UPGRADE · 100% AUTO-INGEST</span>
+            <span className="micro-label">
+              {pick("TỰ ĐỘNG GHI TỪ EMAIL", "AUTO-LOG FROM EMAIL")}
+            </span>
           </div>
           <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
-            When you&apos;re on desktop, forward MUFG, PayPay Card, or VCB email alerts in 30s — zero bank credentials.
+            {pick(
+              "Khi mở máy tính, bạn có thể chuyển tiếp tự động email thẻ Nhật (MUFG, PayPay Card, Rakuten) hoặc biên lai Grab, Shopee, Wise trong 30 giây.",
+              "Next time you're on desktop, forward Japan card alerts (MUFG, PayPay Card, Rakuten) or Grab, Shopee, and Wise receipts in 30 seconds — no bank passwords."
+            )}
           </p>
           <button
             type="button"
             onClick={onOpenAutoForward}
             data-testid="autoforward-nudge-cta"
-            className="inline-flex min-h-[44px] items-center gap-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--accent-safe)] hover:underline"
+            className="inline-flex min-h-[44px] items-center gap-1.5 text-xs font-semibold text-[var(--accent-safe)] hover:underline"
           >
-            OPEN AUTO-FORWARD WIZARD
+            {pick("Xem hướng dẫn cài đặt", "Open email setup guide")}
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -61,7 +68,7 @@ export function AutoForwardNudgeCard({
         type="button"
         onClick={handleDismiss}
         data-testid="dismiss-autoforward-nudge"
-        aria-label="Dismiss auto-forward nudge"
+        aria-label={pick("Ẩn gợi ý", "Dismiss auto-forward nudge")}
         className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--fg-primary)]"
       >
         <X className="h-4 w-4" />

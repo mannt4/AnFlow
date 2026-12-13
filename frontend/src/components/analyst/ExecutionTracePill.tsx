@@ -13,7 +13,7 @@ export function ExecutionTracePill({ response }: ExecutionTracePillProps) {
 
   const label =
     response.tool_badge === "sandboxed_sql"
-      ? "SANDBOXED SQL · RLS VERIFIED"
+      ? "SANDBOXED SQL · RLS"
       : response.tool_badge === "typed_tool"
         ? "TYPED TOOL · 0% LLM MATH"
         : "GUIDANCE · DETERMINISTIC";
@@ -25,19 +25,19 @@ export function ExecutionTracePill({ response }: ExecutionTracePillProps) {
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
-        className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+        className="inline-flex min-h-[44px] max-w-full items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
       >
-        <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-safe)]" />
-        <span>{label}</span>
+        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--accent-safe)]" />
+        <span className="truncate">{label}</span>
         {latencyMs !== undefined && (
-          <span className="tabular-nums text-[var(--fg-muted)]">
+          <span className="shrink-0 tabular-nums text-[var(--fg-muted)]">
             · {String(latencyMs)}MS
           </span>
         )}
         {expanded ? (
-          <ChevronUp className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+          <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
         ) : (
-          <ChevronDown className="h-3.5 w-3.5 text-[var(--fg-muted)]" />
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" />
         )}
       </button>
 
@@ -66,6 +66,26 @@ export function ExecutionTracePill({ response }: ExecutionTracePillProps) {
               <pre className="overflow-x-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 text-[11px] leading-relaxed text-[var(--fg-primary)]">
                 {response.sql_query}
               </pre>
+            </div>
+          )}
+
+          {response.citations.length > 0 && (
+            <div className="space-y-1">
+              <span className="micro-label block">GROUNDED DECIMAL CITATIONS</span>
+              <div className="flex flex-wrap gap-1.5">
+                {response.citations.slice(0, 6).map((c, idx) => (
+                  <span
+                    key={`${c.label}-${idx}`}
+                    className="inline-flex max-w-full items-center gap-1 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] text-[var(--fg-secondary)]"
+                  >
+                    <span className="shrink-0 text-[var(--fg-muted)]">{c.label}:</span>
+                    <span className="truncate text-[var(--fg-primary)]">
+                      {c.value}
+                      {c.currency ? ` ${c.currency}` : ""}
+                    </span>
+                  </span>
+                ))}
+              </div>
             </div>
           )}
 

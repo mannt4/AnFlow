@@ -24,7 +24,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 
-from app.agent.graph import FinancialAgent
+from app.agent.graph import FinancialAgent, detect_locale, format_money_prose
 from app.agent.safe_sql import SafeSQLExecutor, validate_and_rewrite_sql
 from app.core.config import Settings
 from app.core.database import DatabaseManager
@@ -231,7 +231,8 @@ async def test_langgraph_safe_sql_bounded_self_repair_loop(
     assert resp.sql_validation_log[2]["success"] is True
     assert resp.table_rows[0]["merchant_raw_sanitized"] == "UNIQLO SHIBUYA"
     assert resp.table_rows[0]["amount_base"] == "4800.0000"
-    assert "4800.0000" in resp.answer
+    assert "¥4,800" in resp.answer
+    assert any("4800.0000" in c.value for c in resp.citations)
 
     # Now queue 3 bad queries -> loop MUST halt after 3 attempts (initial + 2 repairs)
     for _ in range(3):
@@ -323,7 +324,11 @@ async def test_e2e_mock_email_to_ledger_to_langgraph_agent_grounded_numbers(
     spend_data = spend_resp.json()
     assert spend_data["tool_badge"] == "typed_tool"
     assert spend_data["tool_name"] == "get_spending_breakdown"
-    assert "1380.0000" in spend_data["answer"]
+    assert spend_data["data"]["total_net_spending_base"] == "1380.0000"
+    assert "¥1,380" in spend_data["answer"]
+    assert "1380.0000" not in spend_data["answer"]
+    assert "merged duplicates excluded" not in spend_data["answer"].lower()
+    assert any(c["value"] == "1380.0000" for c in spend_data["citations"])
     assert spend_data["execution_path"] == [
         "router_node",
         "typed_tools_node",
@@ -341,8 +346,13 @@ async def test_e2e_mock_email_to_ledger_to_langgraph_agent_grounded_numbers(
     assert sts_resp.status_code == 200
     sts_data = sts_resp.json()
     assert sts_data["tool_name"] == "calculate_safe_to_spend"
-    assert "100000.0000" in sts_data["answer"]
-    assert "10000.0000" in sts_data["answer"]
+    assert sts_data["data"]["safe_to_spend_total"] == "100000.0000"
+    assert sts_data["data"]["safe_to_spend_daily"] == "10000.0000"
+    assert "¥100,000" in sts_data["answer"]
+    assert "¥10,000" in sts_data["answer"]
+    assert "100000.0000" not in sts_data["answer"]
+    assert "computed deterministically" not in sts_data["answer"].lower()
+    assert any(c["value"] == "100000.0000" for c in sts_data["citations"])
 
     # 6. Verify SSE streaming endpoint emits node events and final payload
     stream_resp = await api_client.post(
@@ -511,3 +521,116 @@ async def test_recruiter_sandbox_session_endpoint(
     finally:
         async with db_manager.admin_session() as session:
             await session.execute(delete(User).where(User.id == sandbox_uid))
+
+
+def test_prose_currency_formatting_and_locale_detection() -> None:
+    """Zero-decimal JPY/VND prose formatting with commas + VI/EN/JA auto-detection."""
+    assert format_money_prose(Decimal("302899.9810"), "JPY") == "¥302,900"
+    assert format_money_prose("15942.1043", "JPY") == "¥15,942"
+    assert format_money_prose(Decimal("50887000.0000"), "VND") == "₫50,887,000"
+    assert format_money_prose(Decimal("-1250.4"), "JPY") == "-¥1,250"
+    assert format_money_prose(Decimal("20.0000"), "USD") == "$20.00"
+
+    assert detect_locale("Hôm nay mình tiêu an toàn được bao nhiêu?") == "vi"
+    assert detect_locale("Chi tieu thang nay bao nhieu?") == "vi"
+    assert detect_locale("What is my safe to spend today?") == "en"
+    assert detect_locale("今月あと使えるお金はいくらですか？") == "ja"
+    assert detect_locale("What is my safe to spend?", explicit_locale="vi") == "vi"
+    assert detect_locale("Hôm nay tiêu bao nhiêu?", explicit_locale="en") == "en"
+
+
+@pytest.mark.asyncio
+async def test_agent_vietnamese_vs_english_synthesis_and_decimal_preservation(
+    api_client: AsyncClient,
+    two_test_users: tuple[User, User],
+) -> None:
+    """Vietnamese & English chat requests return natural localized prose with exact Decimal data."""
+    user_a, user_b = two_test_users
+
+    # Authenticate User A (JPY) and User B (VND)
+    auth_a = await api_client.post("/api/v1/auth/dev-token", json={"user_id": str(user_a.id)})
+    headers_a = {"Authorization": f"Bearer {auth_a.json()['access_token']}"}
+    await api_client.patch(
+        "/api/v1/auth/me",
+        headers=headers_a,
+        json={"monthly_savings_target": "30000", "cycle_start_day": 1},
+    )
+    await api_client.post(
+        "/api/v1/accounts",
+        headers=headers_a,
+        json={
+            "name": "MUFG",
+            "institution": "MUFG",
+            "currency": "JPY",
+            "account_type": "bank",
+            "current_balance": "332899.9810",
+        },
+    )
+
+    # 1. Auto-detect Vietnamese without explicit locale
+    vi_resp = await api_client.post(
+        "/api/v1/agent/chat",
+        headers=headers_a,
+        json={
+            "question": "Hôm nay mình tiêu an toàn được bao nhiêu?",
+            "as_of_date": "2026-03-13",
+        },
+    )
+    assert vi_resp.status_code == 200
+    vi_body = vi_resp.json()
+    assert vi_body["tool_name"] == "calculate_safe_to_spend"
+    assert "Hôm nay bạn có thể tiêu an toàn" in vi_body["answer"]
+    assert "¥302,900" in vi_body["answer"]
+    assert "¥15,942" in vi_body["answer"]
+    assert "302899.9810" not in vi_body["answer"]
+    assert "15942.1043" not in vi_body["answer"]
+    assert "Computed deterministically" not in vi_body["answer"]
+    # Exact Decimal preserved in structured data and citations!
+    assert vi_body["data"]["safe_to_spend_total"] == "302899.9810"
+    assert vi_body["data"]["safe_to_spend_daily"] == "15942.1043"
+    assert any(c["value"] == "302899.9810" for c in vi_body["citations"])
+
+    # 2. Explicit locale="en" overrides Vietnamese text cleanly
+    en_resp = await api_client.post(
+        "/api/v1/agent/chat",
+        headers=headers_a,
+        json={
+            "question": "Hôm nay mình tiêu an toàn được bao nhiêu?",
+            "as_of_date": "2026-03-13",
+            "locale": "en",
+        },
+    )
+    assert en_resp.status_code == 200
+    en_body = en_resp.json()
+    assert "You can safely spend ¥15,942/day" in en_body["answer"]
+    assert "¥302,900" in en_body["answer"]
+    assert "computed deterministically" not in en_body["answer"].lower()
+
+    # 3. VND User B gets zero-decimal ₫ formatting in Vietnamese prose & SSE stream
+    auth_b = await api_client.post("/api/v1/auth/dev-token", json={"user_id": str(user_b.id)})
+    headers_b = {"Authorization": f"Bearer {auth_b.json()['access_token']}"}
+    await api_client.post(
+        "/api/v1/accounts",
+        headers=headers_b,
+        json={
+            "name": "Vietcombank",
+            "institution": "VCB",
+            "currency": "VND",
+            "account_type": "bank",
+            "current_balance": "50887000",
+        },
+    )
+    vnd_resp = await api_client.post(
+        "/api/v1/agent/chat",
+        headers=headers_b,
+        json={
+            "question": "What is my safe to spend today?",
+            "as_of_date": "2026-03-22",
+            "locale": "vi",
+        },
+    )
+    assert vnd_resp.status_code == 200
+    vnd_body = vnd_resp.json()
+    assert "₫50,887,000" in vnd_body["answer"]
+    assert "50887000.0000" not in vnd_body["answer"]
+    assert vnd_body["data"]["safe_to_spend_total"] == "50887000.0000"

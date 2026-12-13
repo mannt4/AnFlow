@@ -17,10 +17,11 @@ import { Input } from "@/components/ui/input";
 import { confirmHitlItem, ingestMultimodal, ingestStatement } from "@/lib/api";
 import {
   convertCurrencyDisplay,
-  formatCategoryName,
   formatChannelTag,
   formatMoney,
+  formatShortDate,
 } from "@/lib/format";
+import { resolveCategoryLabel, useI18n } from "@/lib/i18n";
 import type {
   CategoryItem,
   HITLFeedbackResult,
@@ -32,6 +33,7 @@ import { cn } from "@/lib/utils";
 interface CaptureScreenProps {
   token: string;
   isSandbox: boolean;
+  userTimezone: string;
   baseCurrency: string;
   jpyToVndRate: number;
   pendingHitl: PendingHITLItem[];
@@ -45,7 +47,6 @@ interface CaptureScreenProps {
 const DEFAULT_SUGGESTIONS = ["food_dining", "shopping", "other_expense"];
 
 function buildSamplePayPayScreenshotBlob(): Blob {
-  // Valid minimal PNG header + ANFLOW_MOCK_JSON marker so Sandbox demo works offline in 1 tap
   const nowIso = new Date().toISOString();
   const payload = {
     source_channel: "batch_screenshot",
@@ -91,6 +92,7 @@ function buildSamplePayPayScreenshotBlob(): Blob {
 export function CaptureScreen({
   token,
   isSandbox,
+  userTimezone,
   baseCurrency,
   jpyToVndRate,
   pendingHitl,
@@ -100,6 +102,7 @@ export function CaptureScreen({
   onHitlConfirmed,
   onToast,
 }: CaptureScreenProps) {
+  const { lang, pick } = useI18n();
   const [quickText, setQuickText] = useState("");
   const [busyLane, setBusyLane] = useState<string | null>(null);
   const [selectedSlugByTx, setSelectedSlugByTx] = useState<Record<string, string>>({});
@@ -121,10 +124,12 @@ export function CaptureScreen({
         text: val,
       });
       setQuickText("");
-      onIngestSuccess(res, "QUICK TEXT");
+      onIngestSuccess(res, pick("Ghi nhanh", "Quick note"));
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message.toUpperCase() : "CAPTURE FAILED",
+        err instanceof Error
+          ? err.message
+          : pick("Không thể ghi giao dịch", "Could not log expense"),
         "warn"
       );
     } finally {
@@ -151,14 +156,16 @@ export function CaptureScreen({
       onIngestSuccess(
         res,
         channel === "batch_screenshot"
-          ? "BATCH SCREENSHOT"
+          ? pick("Ảnh chụp lịch sử", "History screenshot")
           : channel === "receipt_photo"
-            ? "RECEIPT OCR"
-            : "STATEMENT IMPORT"
+            ? pick("Hóa đơn", "Receipt")
+            : pick("Sao kê ngân hàng", "Bank statement")
       );
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message.toUpperCase() : "UPLOAD FAILED",
+        err instanceof Error
+          ? err.message
+          : pick("Tải tệp lên thất bại", "Upload failed"),
         "warn"
       );
     } finally {
@@ -176,10 +183,12 @@ export function CaptureScreen({
         filename: "paypay-history-demo.png",
         source_hint: "PayPay",
       });
-      onIngestSuccess(res, "PAYPAY BATCH");
+      onIngestSuccess(res, pick("Ảnh mẫu PayPay", "PayPay sample"));
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message.toUpperCase() : "BATCH DEMO FAILED",
+        err instanceof Error
+          ? err.message
+          : pick("Không thể thử ảnh mẫu", "Sample failed"),
         "warn"
       );
     } finally {
@@ -201,15 +210,15 @@ export function CaptureScreen({
       onHitlConfirmed(item.id, res);
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message.toUpperCase() : "CONFIRM FAILED",
+        err instanceof Error
+          ? err.message
+          : pick("Xác nhận thất bại", "Confirmation failed"),
         "warn"
       );
     } finally {
       setConfirmingId(null);
     }
   };
-
-  const categoryMap = new Map(categories.map((c) => [c.slug, c]));
 
   return (
     <div className="space-y-6">
@@ -247,12 +256,14 @@ export function CaptureScreen({
       />
 
       {/* 1. THUMB-ZONE QUICK CAPTURE PAD */}
-      <section aria-label="Quick Capture" className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-mono uppercase tracking-[0.12em] text-[var(--fg-primary)]">
-            QUICK CAPTURE
+      <section aria-label={pick("Ghi nhanh", "Quick Capture")} className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-mono font-semibold uppercase tracking-[0.12em] text-[var(--fg-primary)]">
+            {pick("GHI NHANH", "QUICK CAPTURE")}
           </h2>
-          <span className="micro-label">ZERO-FRICTION · 5 LANES</span>
+          <span className="shrink-0 text-[11px] text-[var(--fg-muted)]">
+            {pick("5 cách ghi cực nhanh", "5 fast ways")}
+          </span>
         </div>
 
         {/* Two Primary Large Tactile Cards */}
@@ -270,10 +281,13 @@ export function CaptureScreen({
               </div>
               <div>
                 <p className="text-sm font-semibold leading-snug text-[var(--fg-primary)]">
-                  Batch Screenshot
+                  {pick("Ảnh chụp lịch sử", "History Screenshot")}
                 </p>
-                <p className="mt-0.5 font-mono text-[10px] leading-relaxed text-[var(--fg-muted)]">
-                  PayPay · PASMO · Suica · VCB · MoMo (8–15 rows)
+                <p className="mt-1 text-[11px] leading-relaxed text-[var(--fg-muted)]">
+                  {pick(
+                    "PayPay · PASMO · VCB · MoMo (8–15 dòng/ảnh)",
+                    "PayPay · PASMO · VCB · MoMo (8–15 rows)"
+                  )}
                 </p>
               </div>
             </button>
@@ -283,10 +297,12 @@ export function CaptureScreen({
                 disabled={busyLane !== null}
                 onClick={() => void handleDemoBatchScreenshot()}
                 data-testid="demo-batch-screenshot-btn"
-                className="mt-3 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                className="mt-3 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
               >
-                <Sparkles className="h-3 w-3 text-[var(--accent-safe)]" />
-                {busyLane === "batch_screenshot" ? "PARSING..." : "TRY SAMPLE"}
+                <Sparkles className="h-3.5 w-3.5 text-[var(--accent-safe)]" />
+                {busyLane === "batch_screenshot"
+                  ? pick("Đang đọc...", "Reading...")
+                  : pick("Thử ảnh mẫu", "Try Sample")}
               </button>
             )}
           </div>
@@ -310,10 +326,13 @@ export function CaptureScreen({
             </div>
             <div className="mt-2.5">
               <p className="text-sm font-semibold leading-snug text-[var(--fg-primary)]">
-                Hold-to-Talk Voice
+                {pick("Giữ để nói 3 giây", "Hold to Talk (3s)")}
               </p>
-              <p className="mt-0.5 font-mono text-[10px] leading-relaxed text-[var(--fg-muted)]">
-                VN · JP · EN mixed · Native audio split
+              <p className="mt-1 text-[11px] leading-relaxed text-[var(--fg-muted)]">
+                {pick(
+                  "Nói tiếng Việt, Nhật hay Anh đều tự tách tiền",
+                  "VN · JP · EN mixed · Auto currency split"
+                )}
               </p>
             </div>
           </button>
@@ -326,11 +345,13 @@ export function CaptureScreen({
             variant="outline"
             disabled={busyLane !== null}
             onClick={() => receiptInputRef.current?.click()}
-            className="justify-start rounded-[14px] px-3.5 font-mono text-[11px] uppercase tracking-[0.08em]"
+            className="justify-start rounded-[14px] px-3.5 text-xs font-medium"
           >
             <Camera className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
             <span className="truncate">
-              {busyLane === "receipt_photo" ? "PARSING..." : "Receipt Photo"}
+              {busyLane === "receipt_photo"
+                ? pick("Đang đọc...", "Reading...")
+                : pick("Chụp hóa đơn", "Receipt Photo")}
             </span>
           </Button>
           <Button
@@ -338,11 +359,13 @@ export function CaptureScreen({
             variant="outline"
             disabled={busyLane !== null}
             onClick={() => statementInputRef.current?.click()}
-            className="justify-start rounded-[14px] px-3.5 font-mono text-[11px] uppercase tracking-[0.08em]"
+            className="justify-start rounded-[14px] px-3.5 text-xs font-medium"
           >
             <FileSpreadsheet className="h-4 w-4 shrink-0 text-[var(--fg-secondary)]" />
             <span className="truncate">
-              {busyLane === "csv_pdf" ? "IMPORTING..." : "CSV / PDF Bank"}
+              {busyLane === "csv_pdf"
+                ? pick("Đang nhập...", "Importing...")
+                : pick("Sao kê CSV / PDF", "Bank CSV / PDF")}
             </span>
           </Button>
         </div>
@@ -355,7 +378,10 @@ export function CaptureScreen({
           <Input
             value={quickText}
             onChange={(e) => setQuickText(e.target.value)}
-            placeholder="ramen 1100y, gửi mẹ 5tr"
+            placeholder={pick(
+              "ăn phở 55k, ramen 1100y, gửi mẹ 5tr",
+              "ramen 1100y, coffee 55k, sent mom 5tr"
+            )}
             data-testid="quick-text-input"
             className="min-h-[44px] border-0 bg-transparent px-0 py-0 text-sm focus-visible:border-0"
           />
@@ -364,26 +390,33 @@ export function CaptureScreen({
             size="sm"
             disabled={busyLane !== null || !quickText.trim()}
             data-testid="quick-text-submit"
-            className="shrink-0 font-mono text-[11px] uppercase tracking-[0.1em]"
+            className="shrink-0 text-xs font-semibold"
           >
             <Send className="h-3.5 w-3.5" />
-            {busyLane === "quick_text" ? "..." : "Log"}
+            {busyLane === "quick_text" ? "..." : pick("Ghi", "Log")}
           </Button>
         </form>
       </section>
 
-      {/* 2. ACTIONABLE RECEIPT / TRANSACTION CARDS (HITL REVIEW QUEUE) */}
-      <section aria-label="Needs Review Queue" className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-mono uppercase tracking-[0.12em] text-[var(--fg-primary)]">
-              NEEDS REVIEW · HITL
+      {/* 2. ACTIONABLE REVIEW QUEUE (Beginner-Friendly, Zero Engineering Jargon) */}
+      <section aria-label={pick("Cần bạn xác nhận", "Needs confirmation")} className="space-y-3">
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-mono font-semibold uppercase tracking-[0.12em] text-[var(--fg-primary)]">
+              {pick("CẦN BẠN XÁC NHẬN", "NEEDS CONFIRMATION")}
             </h2>
             {pendingHitl.length > 0 && (
-              <Badge variant="warn">{pendingHitl.length} PENDING</Badge>
+              <Badge variant="warn" className="shrink-0">
+                {pick(`${pendingHitl.length} mục`, `${pendingHitl.length} pending`)}
+              </Badge>
             )}
           </div>
-          <span className="micro-label">1-TAP PGVECTOR LEARN</span>
+          <p className="text-xs text-[var(--fg-secondary)]">
+            {pick(
+              "Chọn đúng mục chi — lần sau AnFlow tự nhớ giúp bạn",
+              "Pick the right category — AnFlow will remember next time"
+            )}
+          </p>
         </div>
 
         {pendingHitl.length === 0 ? (
@@ -391,12 +424,14 @@ export function CaptureScreen({
             <div className="mx-auto mb-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent-safe-soft)] text-[var(--accent-safe)]">
               <Check className="h-4 w-4" />
             </div>
-            <p className="font-mono text-xs uppercase tracking-[0.12em] text-[var(--fg-primary)]">
-              INBOX CLEAR · 0 ITEMS PENDING
+            <p className="text-sm font-semibold text-[var(--fg-primary)]">
+              {pick("Đã xác nhận hết · 0 mục chờ", "All caught up · 0 pending")}
             </p>
             <p className="mt-1 text-xs text-[var(--fg-secondary)]">
-              Every confirmation trains your private pgvector memory for $0 future
-              categorization.
+              {pick(
+                "Mỗi lần bạn xác nhận, AnFlow sẽ tự nhớ để phân loại chính xác hơn lần sau.",
+                "Every confirmation teaches AnFlow how you categorize your spending automatically."
+              )}
             </p>
           </div>
         ) : (
@@ -419,9 +454,6 @@ export function CaptureScreen({
               const activeSlug =
                 selectedSlugByTx[item.id] ?? item.category_slug ?? pillSlugs[0];
               const isTransfer = Boolean(transferModeByTx[item.id]);
-              const extractionTier = String(
-                item.metadata_json?.extraction_tier ?? "llm"
-              );
               const showConverted =
                 item.currency_original.toUpperCase() !== baseCurrency.toUpperCase();
               const converted = showConverted
@@ -439,23 +471,15 @@ export function CaptureScreen({
                   data-testid="hitl-action-card"
                   className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 space-y-3.5"
                 >
-                  {/* Card Meta Row */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant="default">
-                        {formatChannelTag(item.source_channel)}
-                      </Badge>
-                      <Badge
-                        variant={extractionTier === "template" ? "safe" : "outline"}
-                      >
-                        {extractionTier === "template"
-                          ? "TIER 1 · $0"
-                          : "MULTIMODAL"}
-                      </Badge>
-                    </div>
-                    <Badge variant="warn">
-                      {Math.round(item.confidence_score * 100)}% CONF
+                  {/* Clean Meta Row (No TIER 1 / MULTIMODAL / 62% CONF clutter) */}
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge variant="default">
+                      {formatChannelTag(item.source_channel, lang)}
                     </Badge>
+                    <span className="font-mono text-[11px] text-[var(--fg-muted)]">
+                      {formatShortDate(item.occurred_at, userTimezone, lang)} ·{" "}
+                      {item.currency_original}
+                    </span>
                   </div>
 
                   {/* Merchant & Multi-Currency Amount */}
@@ -463,13 +487,6 @@ export function CaptureScreen({
                     <div className="min-w-0">
                       <p className="text-[15px] font-semibold leading-snug text-[var(--fg-primary)]">
                         {item.merchant_normalized || item.merchant_raw_sanitized}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-[var(--fg-muted)]">
-                        {new Date(item.occurred_at).toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                        })}{" "}
-                        · {item.currency_original}
                       </p>
                     </div>
                     <div className="shrink-0 text-right">
@@ -484,10 +501,9 @@ export function CaptureScreen({
                     </div>
                   </div>
 
-                  {/* 1-Tap Category Pills + Transfer Toggle */}
+                  {/* 1-Tap Localized Category Pills + Transfer Toggle */}
                   <div className="flex flex-wrap gap-2">
                     {pillSlugs.map((slug) => {
-                      const cat = categoryMap.get(slug);
                       const isSelected = !isTransfer && activeSlug === slug;
                       return (
                         <button
@@ -510,7 +526,7 @@ export function CaptureScreen({
                               : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)]"
                           )}
                         >
-                          {cat?.name_en ?? formatCategoryName(slug)}
+                          {resolveCategoryLabel(slug, lang, categories)}
                         </button>
                       );
                     })}
@@ -531,7 +547,7 @@ export function CaptureScreen({
                       )}
                     >
                       <ArrowLeftRight className="h-3.5 w-3.5" />
-                      Transfer
+                      {pick("Chuyển khoản", "Transfer")}
                     </button>
                   </div>
 
@@ -543,12 +559,12 @@ export function CaptureScreen({
                       disabled={confirmingId === item.id}
                       onClick={() => void handleConfirmHitl(item)}
                       data-testid="hitl-confirm-btn"
-                      className="w-full sm:w-auto font-mono text-[11px] uppercase tracking-[0.12em]"
+                      className="w-full sm:w-auto text-xs font-semibold"
                     >
                       <Check className="h-3.5 w-3.5" />
                       {confirmingId === item.id
-                        ? "UPDATING MEMORY..."
-                        : "Confirm & Teach"}
+                        ? pick("Đang lưu...", "Saving...")
+                        : pick("Xác nhận", "Confirm")}
                     </Button>
                   </div>
                 </article>

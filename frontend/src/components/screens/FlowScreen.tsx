@@ -10,6 +10,7 @@ import {
   Images,
   Layers,
   Mic,
+  PenLine,
   Repeat,
   Scale,
   ShoppingBag,
@@ -36,8 +37,14 @@ import {
   getLocalDateKey,
   toNumeric,
 } from "@/lib/format";
+import {
+  localizeMerchantName,
+  resolveCategoryLabel,
+  useI18n,
+} from "@/lib/i18n";
 import type {
   AccountItem,
+  CategoryItem,
   OnboardingResponse,
   ProactiveAlertItem,
   SafeToSpendResult,
@@ -53,6 +60,7 @@ interface FlowScreenProps {
   safeToSpend: SafeToSpendResult | null;
   transactions: TransactionItem[];
   accounts: AccountItem[];
+  categories: CategoryItem[];
   alerts: ProactiveAlertItem[];
   baseCurrency: string;
   jpyToVndRate: number;
@@ -61,7 +69,7 @@ interface FlowScreenProps {
     nextAction: "screenshot" | "voice" | "skip"
   ) => void;
   onOpenReconcile: () => void;
-  onOpenQuickCapture: () => void;
+  onOpenQuickCapture: (focus?: "screenshot" | "text") => void;
   onOpenVoiceSheet: () => void;
   onOpenAutoForward: () => void;
   onSelectTransaction: (tx: TransactionItem) => void;
@@ -115,6 +123,7 @@ export function FlowScreen({
   safeToSpend,
   transactions,
   accounts,
+  categories,
   alerts,
   baseCurrency,
   jpyToVndRate,
@@ -128,6 +137,7 @@ export function FlowScreen({
   onJumpToAnalyst,
   onToast,
 }: FlowScreenProps) {
+  const { lang, pick } = useI18n();
   const [filter, setFilter] = useState<FeedFilter>("ALL");
 
   const showOnboarding =
@@ -135,15 +145,19 @@ export function FlowScreen({
     user.settings_json?.onboarding_completed !== true &&
     transactions.length === 0;
 
+  const visibleTransactions = useMemo(
+    () => transactions.filter((tx) => tx.status !== "merged_duplicate"),
+    [transactions]
+  );
+
   const filteredTx = useMemo(() => {
-    return transactions.filter((tx) => {
-      if (tx.status === "merged_duplicate") return false;
+    return visibleTransactions.filter((tx) => {
       if (filter === "JPY") return tx.currency_original === "JPY";
       if (filter === "VND") return tx.currency_original === "VND";
       if (filter === "TRANSFERS") return tx.tx_type === "transfer";
       return true;
     });
-  }, [transactions, filter]);
+  }, [visibleTransactions, filter]);
 
   const groupedByDate = useMemo(() => {
     const groups: Array<{ dateKey: string; label: string; items: TransactionItem[] }> = [];
@@ -159,12 +173,12 @@ export function FlowScreen({
     for (const [dateKey, items] of map.entries()) {
       groups.push({
         dateKey,
-        label: formatDateGroupHeader(items[0].occurred_at, user.timezone),
+        label: formatDateGroupHeader(items[0].occurred_at, user.timezone, lang),
         items,
       });
     }
     return groups;
-  }, [filteredTx, user.timezone]);
+  }, [filteredTx, user.timezone, lang]);
 
   const liquid = toNumeric(safeToSpend?.liquid_balance_base);
   const upcoming = toNumeric(safeToSpend?.upcoming_obligations_base);
@@ -183,6 +197,32 @@ export function FlowScreen({
 
   const primaryAlert = alerts[0] ?? null;
 
+  const formatAlertTitle = (alert: ProactiveAlertItem): string => {
+    if (alert.alert_type === "ghost_subscription") {
+      const merch = String(alert.payload_json?.merchant ?? "").trim();
+      const amt = alert.payload_json?.amount as string | number | undefined;
+      const ccy = String(alert.payload_json?.currency ?? "JPY");
+      const days = alert.payload_json?.days_until_due;
+      if (merch && amt !== undefined) {
+        const prettyMerch = merch
+          .toLowerCase()
+          .replace(/\b\w/g, (ch) => ch.toUpperCase());
+        const amtStr = formatMoney(amt, ccy);
+        if (typeof days === "number") {
+          return pick(
+            `Sắp trừ (${days} ngày): ${prettyMerch} · ${amtStr}`,
+            `Due in ${days}d: ${prettyMerch} · ${amtStr}`
+          );
+        }
+        return pick(
+          `Sắp trừ: ${prettyMerch} · ${amtStr}`,
+          `Upcoming: ${prettyMerch} · ${amtStr}`
+        );
+      }
+    }
+    return alert.title;
+  };
+
   if (showOnboarding) {
     return (
       <div className="space-y-5">
@@ -200,14 +240,21 @@ export function FlowScreen({
   const showPwaHint = !isSandbox;
   const showAutoForwardNudge =
     !isSandbox &&
-    transactions.length >= 1 &&
+    visibleTransactions.length >= 1 &&
     user.gmail_forward_status !== "verified";
+
+  const filterLabels: Record<FeedFilter, string> = {
+    ALL: pick("Tất cả", "All"),
+    JPY: "JPY",
+    VND: "VND",
+    TRANSFERS: pick("Chuyển khoản", "Transfers"),
+  };
 
   return (
     <div className="space-y-5">
       {/* HERO SAFE-TO-SPEND CARD (Signature .bg-dot-matrix subtle backdrop) */}
       <section
-        aria-label="Safe to Spend"
+        aria-label={pick("Hôm nay có thể tiêu", "Safe to Spend")}
         className="relative overflow-hidden rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5"
       >
         <div
@@ -218,10 +265,10 @@ export function FlowScreen({
         <div className="relative z-10 space-y-4">
           {/* Header row */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-center gap-2">
               <span
                 className={cn(
-                  "h-2 w-2 rounded-full",
+                  "h-2 w-2 shrink-0 rounded-full",
                   needsWalletBalance
                     ? "bg-[var(--border-strong)]"
                     : isTight
@@ -229,21 +276,34 @@ export function FlowScreen({
                       : "bg-[var(--accent-safe)]"
                 )}
               />
-              <span className="micro-label">SAFE TO SPEND · TODAY</span>
+              <span className="micro-label truncate">
+                {pick("HÔM NAY CÓ THỂ TIÊU", "SAFE TO SPEND TODAY")}
+              </span>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               {needsWalletBalance && (
-                <Badge variant="default">NO WALLET YET</Badge>
+                <Badge variant="default">
+                  {pick("Chưa có ví", "No wallet yet")}
+                </Badge>
               )}
-              {isTight && <Badge variant="warn">TIGHT · ADJUST PLAN</Badge>}
+              {isTight && (
+                <Badge variant="warn">
+                  {pick("Hơi sát", "Tight")}
+                </Badge>
+              )}
               <Badge variant="outline">
-                {safeToSpend?.days_remaining ?? "--"}D LEFT
+                {safeToSpend?.days_remaining !== undefined
+                  ? pick(
+                      `Còn ${safeToSpend.days_remaining} ngày`,
+                      `${safeToSpend.days_remaining}d left`
+                    )
+                  : "--"}
               </Badge>
             </div>
           </div>
 
-          {/* Hero Figure */}
-          <div className="space-y-1">
+          {/* Hero Figure + Beginner Caption */}
+          <div className="space-y-1.5">
             <p
               data-testid="safe-to-spend-daily"
               className="money-num text-4xl font-semibold tracking-tight text-[var(--fg-primary)] sm:text-5xl"
@@ -252,19 +312,29 @@ export function FlowScreen({
                 ? formatMoney(safeDaily, baseCurrency)
                 : formatMoney(0, baseCurrency)}
             </p>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-[var(--fg-secondary)]">
+            <p className="text-xs text-[var(--fg-muted)]">
+              {pick(
+                "Tiền đang có − Hóa đơn sắp tới − Tiết kiệm",
+                "Available money − Upcoming bills − Savings goal"
+              )}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-xs text-[var(--fg-secondary)]">
               <span className="money-num">
-                {formatMoney(safeWeekly, baseCurrency)} / WK
+                {formatMoney(safeWeekly, baseCurrency)}
+                {pick("/tuần", "/wk")}
               </span>
               <span className="text-[var(--border-strong)]">·</span>
-              <span className="money-num">
-                {formatMoney(safeTotal, baseCurrency)} CYCLE HEADROOM
+              <span className="inline-flex items-baseline gap-1">
+                <span className="money-num font-medium text-[var(--fg-primary)]">
+                  {formatMoney(safeTotal, baseCurrency)}
+                </span>
+                <span>{pick("còn lại tháng này", "left this month")}</span>
               </span>
             </div>
           </div>
 
           {/* Calm Breakdown Bar (Zero scary red) */}
-          <div className="space-y-2.5 pt-1">
+          <div className="space-y-2.5 pt-0.5">
             <div className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
               <div
                 style={{ width: `${safePct}%` }}
@@ -282,19 +352,25 @@ export function FlowScreen({
 
             <div className="grid grid-cols-3 gap-2">
               <div className="min-w-0">
-                <p className="micro-label truncate">LIQUID</p>
-                <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-primary)]">
+                <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+                  {pick("Đang có", "Available")}
+                </p>
+                <p className="money-num mt-0.5 text-xs font-semibold text-[var(--fg-primary)]">
                   {formatMoney(liquid, baseCurrency, { compact: true })}
                 </p>
               </div>
               <div className="min-w-0">
-                <p className="micro-label truncate">− UPCOMING</p>
+                <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+                  {pick("Hóa đơn tới", "Upcoming bills")}
+                </p>
                 <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
                   {formatMoney(upcoming, baseCurrency, { compact: true })}
                 </p>
               </div>
               <div className="min-w-0">
-                <p className="micro-label truncate">− SAVINGS</p>
+                <p className="truncate text-[11px] font-medium text-[var(--fg-muted)]">
+                  {pick("Tiết kiệm", "Savings goal")}
+                </p>
                 <p className="money-num mt-0.5 text-xs font-medium text-[var(--fg-secondary)]">
                   {formatMoney(savings, baseCurrency, { compact: true })}
                 </p>
@@ -302,9 +378,9 @@ export function FlowScreen({
             </div>
           </div>
 
-          {/* Footer FX rate + Single clean Reconcile Balance pill */}
+          {/* Footer FX rate + Single clean Update Balance button */}
           <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3.5">
-            <span className="money-num text-[10px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
+            <span className="money-num text-[11px] text-[var(--fg-muted)]">
               1 JPY = {jpyToVndRate.toFixed(1)} VND
             </span>
             <Button
@@ -313,10 +389,10 @@ export function FlowScreen({
               size="sm"
               onClick={onOpenReconcile}
               data-testid="reconcile-balance-btn"
-              className="px-3 font-mono text-[10px] uppercase tracking-[0.1em]"
+              className="px-3.5 text-xs font-medium"
             >
               <Scale className="h-3.5 w-3.5" />
-              Reconcile Balance
+              {pick("Cập nhật số dư", "Update balance")}
             </Button>
           </div>
         </div>
@@ -333,30 +409,38 @@ export function FlowScreen({
         />
       )}
 
-      {/* Optional compact Proactive Ghost Subscription strip */}
+      {/* Compact Proactive Renewal Banner (no awkward wrapping on 390px) */}
       {primaryAlert && (
-        <div className="flex items-center justify-between gap-3 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
-          <div className="flex min-w-0 items-start gap-2.5">
+        <div
+          data-testid="proactive-renewal-banner"
+          className="flex items-center justify-between gap-2.5 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[var(--accent-warn)]" />
-            <div className="min-w-0">
-              <p className="truncate text-xs font-medium text-[var(--fg-primary)]">
-                {primaryAlert.title}
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium leading-snug text-[var(--fg-primary)]">
+                {formatAlertTitle(primaryAlert)}
               </p>
               <button
                 type="button"
                 onClick={() =>
-                  onJumpToAnalyst("Có subscription nào sắp tự trừ tiền không?")
+                  onJumpToAnalyst(
+                    pick(
+                      "Có gói đăng ký nào sắp tự trừ tiền không?",
+                      "Do I have any recurring subscriptions coming up?"
+                    )
+                  )
                 }
-                className="mt-0.5 inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--accent-safe)] hover:underline"
+                className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent-safe)] hover:underline"
               >
-                <Sparkles className="h-3 w-3" />
-                INSPECT IN ANALYST
+                <Sparkles className="h-3 w-3 shrink-0" />
+                <span>{pick("Kiểm tra với Trợ lý AI", "Check with Analyst")}</span>
               </button>
             </div>
           </div>
           <button
             type="button"
-            aria-label="Dismiss alert"
+            aria-label={pick("Ẩn thông báo", "Dismiss alert")}
             onClick={() => onDismissAlert(primaryAlert.id)}
             className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[var(--fg-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--fg-primary)]"
           >
@@ -366,26 +450,29 @@ export function FlowScreen({
       )}
 
       {/* MULTI-CURRENCY TRANSACTION FEED */}
-      <section aria-label="Transaction Feed" className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-mono uppercase tracking-[0.12em] text-[var(--fg-primary)]">
-            ACTIVITY · {filteredTx.length}
-          </h2>
-          {transactions.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+      <section aria-label={pick("Lịch sử giao dịch", "Transaction Feed")} className="space-y-3">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-mono font-semibold uppercase tracking-[0.12em] text-[var(--fg-primary)]">
+              {pick(`GIAO DỊCH · ${filteredTx.length}`, `ACTIVITY · ${filteredTx.length}`)}
+            </h2>
+          </div>
+
+          {visibleTransactions.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
               {(["ALL", "JPY", "VND", "TRANSFERS"] as FeedFilter[]).map((f) => (
                 <button
                   key={f}
                   type="button"
                   onClick={() => setFilter(f)}
                   className={cn(
-                    "min-h-[44px] rounded-full border px-3 font-mono text-[10px] uppercase tracking-[0.12em] transition-colors",
+                    "min-h-[44px] shrink-0 rounded-full border px-3.5 text-xs font-medium transition-colors",
                     filter === f
                       ? "border-[var(--fg-primary)] bg-[var(--fg-primary)] text-[var(--bg-canvas)]"
                       : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)]"
                   )}
                 >
-                  {f}
+                  {filterLabels[f]}
                 </button>
               ))}
             </div>
@@ -394,45 +481,61 @@ export function FlowScreen({
 
         {/* Clean flat container with hairline dividers — NO nested card-in-card clutter */}
         <div className="overflow-hidden rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-          {transactions.length === 0 ? (
+          {visibleTransactions.length === 0 ? (
             <div
               data-testid="flow-empty-feed-cta"
-              className="px-5 py-8 text-center space-y-3.5"
+              className="px-5 py-7 text-center space-y-4"
             >
-              <div className="space-y-1">
-                <p className="font-mono text-xs uppercase tracking-[0.14em] text-[var(--fg-primary)]">
-                  READY FOR YOUR FIRST CAPTURE
+              <div className="space-y-1.5">
+                <p className="text-sm font-semibold text-[var(--fg-primary)]">
+                  {pick("Bắt đầu ghi khoản chi đầu tiên", "Log your first expense")}
                 </p>
                 <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
-                  Drop a PayPay / VCB history screenshot or hold to talk for 3s to start your feed.
+                  {pick(
+                    "Gõ nhanh 1 khoản chi đơn giản, chụp ảnh lịch sử PayPay/VCB, hoặc nói 3 giây — AnFlow tự tách số tiền và phân loại giúp bạn.",
+                    "Type a simple expense, drop a PayPay/VCB history screenshot, or speak for 3 seconds — AnFlow handles the rest."
+                  )}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2">
+              <div className="flex flex-col gap-2">
                 <Button
                   type="button"
-                  size="sm"
-                  onClick={onOpenQuickCapture}
-                  className="font-mono text-[11px] uppercase tracking-[0.1em]"
+                  size="default"
+                  onClick={() => onOpenQuickCapture("text")}
+                  data-testid="empty-flow-quick-add-btn"
+                  className="w-full text-xs font-semibold"
                 >
-                  <Images className="h-3.5 w-3.5" />
-                  Drop Screenshot
+                  <PenLine className="h-4 w-4" />
+                  {pick("+ Ghi 1 khoản chi", "+ Log an expense")}
                 </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={onOpenVoiceSheet}
-                  className="font-mono text-[11px] uppercase tracking-[0.1em]"
-                >
-                  <Mic className="h-3.5 w-3.5" />
-                  3s Voice
-                </Button>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onOpenQuickCapture("screenshot")}
+                    className="w-full text-xs font-medium"
+                  >
+                    <Images className="h-3.5 w-3.5" />
+                    {pick("Chụp ảnh lịch sử", "History screenshot")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={onOpenVoiceSheet}
+                    className="w-full text-xs font-medium"
+                  >
+                    <Mic className="h-3.5 w-3.5" />
+                    {pick("Nói 3 giây", "3s Voice")}
+                  </Button>
+                </div>
               </div>
             </div>
           ) : groupedByDate.length === 0 ? (
             <div className="px-5 py-10 text-center">
-              <p className="font-mono text-xs uppercase tracking-[0.12em] text-[var(--fg-muted)]">
-                NO TRANSACTIONS MATCH THIS FILTER
+              <p className="text-xs font-medium text-[var(--fg-muted)]">
+                {pick("Không có giao dịch nào trong bộ lọc này", "No transactions match this filter")}
               </p>
             </div>
           ) : (
@@ -458,6 +561,16 @@ export function FlowScreen({
                           jpyToVndRate
                         )
                       : 0;
+                    const merchantLabel = localizeMerchantName(
+                      tx.merchant_normalized || tx.merchant_raw_sanitized,
+                      tx.tx_type,
+                      lang
+                    );
+                    const catLabel = resolveCategoryLabel(
+                      tx.category_slug,
+                      lang,
+                      categories
+                    );
 
                     return (
                       <button
@@ -472,29 +585,29 @@ export function FlowScreen({
                           </div>
                           <div className="min-w-0">
                             <p className="truncate text-[15px] font-medium leading-snug text-[var(--fg-primary)]">
-                              {tx.merchant_normalized || tx.merchant_raw_sanitized}
+                              {merchantLabel}
                             </p>
                             <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--fg-muted)]">
-                                {formatChannelTag(tx.source_channel)} ·{" "}
-                                {formatTimeShort(tx.occurred_at, user.timezone)}
+                              <span className="text-[11px] text-[var(--fg-muted)]">
+                                {catLabel} · {formatChannelTag(tx.source_channel, lang)} ·{" "}
+                                <span className="font-mono tabular-nums">
+                                  {formatTimeShort(tx.occurred_at, user.timezone)}
+                                </span>
                               </span>
                               {mergedCount >= 2 && (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--fg-secondary)]">
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--fg-secondary)]">
                                   <Layers className="h-2.5 w-2.5" />
-                                  {mergedCount} MERGED
+                                  {pick(`${mergedCount} gộp`, `${mergedCount} merged`)}
                                 </span>
                               )}
                               {isTransfer && (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--fg-secondary)]">
-                                  {String(
-                                    tx.metadata_json?.transfer_pair_label ?? "TRANSFER"
-                                  )}
+                                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--fg-secondary)]">
+                                  {pick("Chuyển khoản", "Transfer")}
                                 </span>
                               )}
                               {needsReview && (
-                                <span className="inline-flex items-center rounded-full border border-[var(--accent-warn)]/30 bg-[var(--accent-warn-soft)] px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-[var(--accent-warn)]">
-                                  REVIEW
+                                <span className="inline-flex items-center rounded-full border border-[var(--accent-warn)]/30 bg-[var(--accent-warn-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-warn)]">
+                                  {pick("Cần xác nhận", "Needs check")}
                                 </span>
                               )}
                             </div>
@@ -512,15 +625,11 @@ export function FlowScreen({
                                   : "text-[var(--fg-primary)]"
                             )}
                           >
-                            {isIncome
+                            {isIncome || isAdjustment
                               ? formatMoney(tx.amount_original, tx.currency_original, {
                                   signed: true,
                                 })
-                              : isAdjustment
-                                ? formatMoney(tx.amount_original, tx.currency_original, {
-                                    signed: true,
-                                  })
-                                : formatMoney(tx.amount_original, tx.currency_original)}
+                              : formatMoney(tx.amount_original, tx.currency_original)}
                           </p>
                           {showConverted && (
                             <p className="money-num mt-0.5 text-xs text-[var(--fg-muted)]">

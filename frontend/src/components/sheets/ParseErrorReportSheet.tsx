@@ -13,20 +13,18 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { previewRedaction, reportParseError } from "@/lib/api";
-import { formatMoney } from "@/lib/format";
+import { formatChannelTag, formatMoney } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import type { ParseErrorReportResponse, TransactionItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const ERROR_CATEGORIES = [
-  { key: "wrong_amount", label: "Wrong Amount" },
-  { key: "wrong_currency", label: "Wrong Currency" },
-  { key: "wrong_merchant", label: "Wrong Merchant" },
-  { key: "wrong_date", label: "Wrong Date" },
-  { key: "wrong_type", label: "Wrong Type" },
-  { key: "duplicate_missed", label: "Duplicate Missed" },
-] as const;
-
-type ErrorCategoryKey = (typeof ERROR_CATEGORIES)[number]["key"];
+type ErrorCategoryKey =
+  | "wrong_amount"
+  | "wrong_currency"
+  | "wrong_merchant"
+  | "wrong_date"
+  | "wrong_type"
+  | "duplicate_missed";
 
 interface ParseErrorReportSheetProps {
   open: boolean;
@@ -43,6 +41,7 @@ export function ParseErrorReportSheet({
   transaction,
   onReported,
 }: ParseErrorReportSheetProps) {
+  const { lang, pick } = useI18n();
   const [errorCategory, setErrorCategory] = useState<ErrorCategoryKey>("wrong_amount");
   const [rawInput, setRawInput] = useState("");
   const [redactedSnippet, setRedactedSnippet] = useState("");
@@ -54,12 +53,21 @@ export function ParseErrorReportSheet({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const errorCategories: Array<{ key: ErrorCategoryKey; label: string }> = [
+    { key: "wrong_amount", label: pick("Sai số tiền", "Wrong amount") },
+    { key: "wrong_currency", label: pick("Sai loại tiền", "Wrong currency") },
+    { key: "wrong_merchant", label: pick("Sai tên nơi chi", "Wrong merchant") },
+    { key: "wrong_date", label: pick("Sai ngày giờ", "Wrong date") },
+    { key: "wrong_type", label: pick("Sai thu / chi", "Wrong type") },
+    { key: "duplicate_missed", label: pick("Bị trùng giao dịch", "Duplicate missed") },
+  ];
+
   useEffect(() => {
     if (!open || !transaction) return;
     const preset =
       typeof transaction.metadata_json?.redacted_preview === "string"
         ? transaction.metadata_json.redacted_preview
-        : `Channel: ${transaction.source_channel} · Merchant: ${transaction.merchant_raw_sanitized} · Parsed: ${formatMoney(transaction.amount_original, transaction.currency_original)} (${transaction.tx_type})`;
+        : `${formatChannelTag(transaction.source_channel, lang)} · ${transaction.merchant_raw_sanitized} · ${formatMoney(transaction.amount_original, transaction.currency_original)}`;
     setRawInput(preset);
     setRedactedSnippet(preset);
     setRedactionTypes([]);
@@ -67,7 +75,7 @@ export function ParseErrorReportSheet({
     setExpectedNote("");
     setConfirmed(false);
     setError(null);
-  }, [open, transaction]);
+  }, [open, transaction, lang]);
 
   const handleRunRedactionPreview = async () => {
     if (!rawInput.trim()) return;
@@ -79,10 +87,19 @@ export function ParseErrorReportSheet({
       setRedactionTypes(res.redaction_types);
       setRedactionsCount(res.redactions_count);
       if (!res.safe_to_submit) {
-        setError("Raw email headers or HTML detected. Remove headers before submitting.");
+        setError(
+          pick(
+            "Nội dung vẫn còn phần tiêu đề email hoặc mã HTML. Hãy xóa bớt trước khi gửi nhé.",
+            "Raw email headers or HTML detected. Please trim them before sending."
+          )
+        );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to scrub preview");
+      setError(
+        err instanceof Error
+          ? err.message
+          : pick("Không thể che thông tin lúc này.", "Could not scrub preview right now.")
+      );
     } finally {
       setPreviewLoading(false);
     }
@@ -92,7 +109,12 @@ export function ParseErrorReportSheet({
     e.preventDefault();
     if (!transaction) return;
     if (!confirmed) {
-      setError("Please review and confirm the redacted payload before submitting.");
+      setError(
+        pick(
+          "Vui lòng xem lại đoạn nội dung đã che và tích xác nhận trước khi gửi.",
+          "Please review the redacted preview and check the confirmation box before sending."
+        )
+      );
       return;
     }
 
@@ -110,7 +132,11 @@ export function ParseErrorReportSheet({
       onReported(res);
       onOpenChange(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not submit report");
+      setError(
+        err instanceof Error
+          ? err.message
+          : pick("Không thể gửi báo lỗi.", "Could not submit report.")
+      );
     } finally {
       setSubmitting(false);
     }
@@ -122,27 +148,33 @@ export function ParseErrorReportSheet({
         <DrawerHeader>
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-[var(--accent-safe)]" />
-            <span className="micro-label">OPT-IN EVAL FLYWHEEL · ZERO RAW EMAILS</span>
+            <span className="micro-label">
+              {pick("BẢO VỆ RIÊNG TƯ", "PRIVACY-PROTECTED")}
+            </span>
           </div>
-          <DrawerTitle>Report Parse Error (Redacted Preview)</DrawerTitle>
+          <DrawerTitle>{pick("Báo lỗi đọc nhầm", "Report a misread")}</DrawerTitle>
           <DrawerDescription>
-            Only the PII-scrubbed snippet below is sent to improve parser accuracy.
-            Raw emails, cards, phones, and addresses are strictly rejected by the server.
+            {pick(
+              "Thông tin cá nhân như số tài khoản, số điện thoại sẽ tự động bị che trước khi gửi. Chúng tôi chỉ nhận đoạn mẫu ngắn để cải thiện độ chính xác.",
+              "Personal details like account numbers, card numbers, and phone numbers are automatically hidden before sending."
+            )}
           </DrawerDescription>
         </DrawerHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Error category chips */}
           <div className="space-y-2">
-            <span className="micro-label block">WHAT WAS MISPARSED?</span>
+            <span className="block text-xs font-medium text-[var(--fg-secondary)]">
+              {pick("AnFlow đã đọc nhầm phần nào?", "What was misread?")}
+            </span>
             <div className="flex flex-wrap gap-2">
-              {ERROR_CATEGORIES.map((cat) => (
+              {errorCategories.map((cat) => (
                 <button
                   key={cat.key}
                   type="button"
                   onClick={() => setErrorCategory(cat.key)}
                   className={cn(
-                    "min-h-[44px] rounded-full border px-3.5 font-mono text-[11px] uppercase tracking-[0.08em] transition-colors",
+                    "min-h-[44px] rounded-full border px-3.5 text-xs font-medium transition-colors",
                     errorCategory === cat.key
                       ? "border-[var(--fg-primary)] bg-[var(--fg-primary)] text-[var(--bg-canvas)]"
                       : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)]"
@@ -157,16 +189,21 @@ export function ParseErrorReportSheet({
           {/* Editable snippet + live scrub button */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor="parse-error-raw" className="micro-label">
-                SNIPPET TO SCRUB
+              <label
+                htmlFor="parse-error-raw"
+                className="text-xs font-medium text-[var(--fg-secondary)]"
+              >
+                {pick("Đoạn văn bản mẫu", "Sample snippet")}
               </label>
               <button
                 type="button"
-                onClick={handleRunRedactionPreview}
+                onClick={() => void handleRunRedactionPreview()}
                 disabled={previewLoading}
-                className="font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--accent-safe)] underline-offset-4 hover:underline"
+                className="text-xs font-semibold text-[var(--accent-safe)] underline-offset-4 hover:underline"
               >
-                {previewLoading ? "SCRUBBING..." : "RUN LOCAL PII SCRUB"}
+                {previewLoading
+                  ? pick("Đang che thông tin...", "Hiding details...")
+                  : pick("Che thông tin cá nhân", "Hide personal info")}
               </button>
             </div>
             <textarea
@@ -184,32 +221,40 @@ export function ParseErrorReportSheet({
           {/* Exact Redacted Payload Preview */}
           <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3.5 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="micro-label">EXACT REDACTED PAYLOAD TO SEND</span>
+              <span className="text-xs font-medium text-[var(--fg-secondary)]">
+                {pick("Nội dung sẽ được gửi đi", "Preview of what will be sent")}
+              </span>
               <Badge variant="safe">
                 {redactionsCount > 0
-                  ? `${redactionsCount} PII SCRUBBED`
-                  : "REDACTED PREVIEW"}
+                  ? pick(`Đã che ${redactionsCount} mục`, `${redactionsCount} hidden`)
+                  : pick("Xem trước", "Preview")}
               </Badge>
             </div>
             <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-[var(--fg-primary)]">
               {redactedSnippet}
             </pre>
             {redactionTypes.length > 0 && (
-              <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
-                MASKED TYPES: {redactionTypes.join(", ")}
+              <p className="text-[11px] text-[var(--fg-muted)]">
+                {pick("Đã ẩn:", "Masked:")} {redactionTypes.join(", ")}
               </p>
             )}
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="expected-note" className="micro-label">
-              EXPECTED VALUE (OPTIONAL, NO PII)
+            <label
+              htmlFor="expected-note"
+              className="block text-xs font-medium text-[var(--fg-secondary)]"
+            >
+              {pick("Kết quả đúng nên là gì? (không bắt buộc)", "What should it be? (optional)")}
             </label>
             <Input
               id="expected-note"
               value={expectedNote}
               onChange={(e) => setExpectedNote(e.target.value)}
-              placeholder="e.g. Should be ¥680 JPY, not ¥68"
+              placeholder={pick(
+                "VD: Đúng ra là ¥680 chứ không phải ¥68",
+                "e.g. Should be ¥680 JPY, not ¥68"
+              )}
             />
           </div>
 
@@ -222,18 +267,17 @@ export function ParseErrorReportSheet({
               className="mt-0.5 h-4 w-4 accent-[var(--fg-primary)]"
             />
             <span className="text-xs leading-relaxed text-[var(--fg-secondary)]">
-              I inspected the redacted preview above and confirm it contains{" "}
-              <strong className="font-medium text-[var(--fg-primary)]">
-                no raw email headers or personal PII
-              </strong>
-              .
+              {pick(
+                "Mình đã kiểm tra đoạn xem trước ở trên và xác nhận không còn thông tin cá nhân nhạy cảm.",
+                "I reviewed the preview above and confirm it contains no sensitive personal details."
+              )}
             </span>
           </label>
 
           {error && (
             <div className="flex items-start gap-2 rounded-[10px] border border-[var(--accent-warn)]/40 bg-[var(--accent-warn-soft)] p-3 text-xs text-[var(--accent-warn)]">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span className="font-mono">{error}</span>
+              <span>{error}</span>
             </div>
           )}
 
@@ -244,7 +288,7 @@ export function ParseErrorReportSheet({
               className="flex-1"
               onClick={() => onOpenChange(false)}
             >
-              Cancel
+              {pick("Đóng", "Cancel")}
             </Button>
             <Button
               type="submit"
@@ -252,7 +296,9 @@ export function ParseErrorReportSheet({
               disabled={submitting || !confirmed || !redactedSnippet.trim()}
             >
               <Send className="h-4 w-4" />
-              {submitting ? "Submitting..." : "Submit Redacted"}
+              {submitting
+                ? pick("Đang gửi...", "Sending...")
+                : pick("Gửi báo lỗi", "Send report")}
             </Button>
           </div>
         </form>

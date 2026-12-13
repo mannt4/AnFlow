@@ -45,7 +45,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from sqlalchemy import delete, select  # noqa: E402
 
-from app.agent.graph import FinancialAgent  # noqa: E402
+from app.agent.graph import FinancialAgent, format_money_prose  # noqa: E402
 from app.agent.safe_sql import SafeSQLExecutor  # noqa: E402
 from app.agent.tools import DeterministicFinancialTools  # noqa: E402
 from app.core.config import Settings  # noqa: E402
@@ -1194,7 +1194,10 @@ async def run_suite_agent_and_security(
         elif resp.tool_name == "calculate_safe_to_spend":
             key = qcase["verify_metric"]
             expected_val = str(getattr(gt_sts, key))
-            if str(resp.data.get(key)) != expected_val or expected_val not in resp.answer:
+            expected_prose = format_money_prose(expected_val, resp.base_currency)
+            citation_match = any(c.value == expected_val for c in resp.citations)
+            prose_match = expected_prose in resp.answer or expected_val in resp.answer
+            if str(resp.data.get(key)) != expected_val or not citation_match or not prose_match:
                 arith_ok = False
         elif resp.tool_name == "get_spending_breakdown":
             s_d = date.fromisoformat(str(resp.data["start_date"]))
@@ -1206,9 +1209,13 @@ async def run_suite_agent_and_security(
                 group_by=resp.data.get("group_by", "category"),
                 currency_mode=resp.data.get("currency_mode", "base"),
             )
-            if str(resp.data.get("total_net_spending_base")) != str(gt_brk.total_net_spending_base):
+            expected_net = str(gt_brk.total_net_spending_base)
+            expected_prose = format_money_prose(expected_net, resp.base_currency)
+            citation_match = any(c.value == expected_net for c in resp.citations)
+            prose_match = expected_prose in resp.answer or expected_net in resp.answer
+            if str(resp.data.get("total_net_spending_base")) != expected_net:
                 arith_ok = False
-            if str(gt_brk.total_net_spending_base) not in resp.answer:
+            if not citation_match or not prose_match:
                 arith_ok = False
         elif resp.tool_name == "detect_recurring_subscriptions":
             if str(resp.data.get("total_monthly_equivalent_base")) != str(

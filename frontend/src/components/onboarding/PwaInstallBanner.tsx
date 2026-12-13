@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Download, Smartphone, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/lib/i18n";
 
 const STORAGE_PWA_DISMISSED_KEY = "anflow_pwa_banner_dismissed_v1";
 
@@ -14,6 +15,7 @@ interface BeforeInstallPromptEvent extends Event {
 type PlatformHint = "ios" | "android" | "desktop";
 
 export function PwaInstallBanner() {
+  const { pick } = useI18n();
   const [visible, setVisible] = useState(false);
   const [platform, setPlatform] = useState<PlatformHint>("desktop");
   const [deferredPrompt, setDeferredPrompt] =
@@ -72,14 +74,23 @@ export function PwaInstallBanner() {
 
   const hintText =
     platform === "ios"
-      ? 'Tap Share → "Add to Home Screen" in Safari for instant 1-tap capture.'
+      ? pick(
+          'Nhấn Chia sẻ → "Thêm vào MH chính" trên Safari để mở AnFlow nhanh chỉ với 1 chạm.',
+          'Tap Share → "Add to Home Screen" in Safari for instant 1-tap access.'
+        )
       : platform === "android"
-        ? 'Tap Menu (⋮) → "Add to Home screen" in Chrome for native PWA speed.'
-        : 'Add to Home Screen on mobile — iOS Safari: Share → Add to Home Screen · Android Chrome: ⋮ → Install app.';
+        ? pick(
+            'Nhấn Menu (⋮) → "Cài đặt ứng dụng" trên Chrome để dùng nhanh như app.',
+            'Tap Menu (⋮) → "Add to Home screen" in Chrome for quick app-like speed.'
+          )
+        : pick(
+            "Thêm vào Màn hình chính trên điện thoại (iOS Safari: Chia sẻ → Thêm vào MH chính · Android Chrome: ⋮ → Cài đặt ứng dụng).",
+            "Add to Home Screen on mobile — iOS Safari: Share → Add to Home Screen · Android Chrome: ⋮ → Install app."
+          );
 
   return (
     <aside
-      aria-label="Install PWA Hint"
+      aria-label={pick("Gợi ý cài đặt ứng dụng", "Install App Hint")}
       data-testid="pwa-install-banner"
       className="flex items-start justify-between gap-2.5 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3"
     >
@@ -88,7 +99,9 @@ export function PwaInstallBanner() {
           <Smartphone className="h-4 w-4 text-[var(--fg-primary)]" />
         </div>
         <div className="min-w-0 space-y-1">
-          <p className="micro-label">ADD TO HOME SCREEN · PWA</p>
+          <p className="micro-label">
+            {pick("THÊM VÀO MÀN HÌNH CHÍNH", "ADD TO HOME SCREEN")}
+          </p>
           <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
             {hintText}
           </p>
@@ -99,10 +112,10 @@ export function PwaInstallBanner() {
                 variant="outline"
                 size="sm"
                 onClick={() => void handleInstallClick()}
-                className="font-mono text-[10px] uppercase tracking-[0.12em]"
+                className="text-xs font-medium"
               >
                 <Download className="h-3.5 w-3.5" />
-                Install App
+                {pick("Cài đặt ngay", "Install App")}
               </Button>
             </div>
           )}
@@ -113,7 +126,7 @@ export function PwaInstallBanner() {
         type="button"
         onClick={handleDismiss}
         data-testid="dismiss-pwa-banner"
-        aria-label="Dismiss install hint"
+        aria-label={pick("Ẩn gợi ý cài đặt", "Dismiss install hint")}
         className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--fg-primary)]"
       >
         <X className="h-4 w-4" />

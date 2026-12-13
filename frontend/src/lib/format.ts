@@ -93,7 +93,11 @@ export function getLocalDateKey(isoDate: string | Date, timeZone?: string): stri
   }
 }
 
-export function formatDateGroupHeader(isoDate: string, timeZone?: string): string {
+export function formatDateGroupHeader(
+  isoDate: string,
+  timeZone?: string,
+  lang: "vi" | "en" = "vi"
+): string {
   const dt = new Date(isoDate);
   const now = new Date();
   const dKey = getLocalDateKey(dt, timeZone);
@@ -101,26 +105,66 @@ export function formatDateGroupHeader(isoDate: string, timeZone?: string): strin
   const yest = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   const yestKey = getLocalDateKey(yest, timeZone);
 
-  if (dKey === todayKey) return "TODAY";
-  if (dKey === yestKey) return "YESTERDAY";
+  if (dKey === todayKey) return lang === "vi" ? "HÔM NAY" : "TODAY";
+  if (dKey === yestKey) return lang === "vi" ? "HÔM QUA" : "YESTERDAY";
+
+  const locale = lang === "vi" ? "vi-VN" : "en-US";
+  const opts: Intl.DateTimeFormatOptions =
+    lang === "vi"
+      ? { weekday: "short", day: "numeric", month: "numeric" }
+      : { weekday: "short", month: "short", day: "numeric" };
 
   try {
     return dt
-      .toLocaleDateString("en-US", {
-        weekday: "short",
-        month: "short",
-        day: "numeric",
+      .toLocaleDateString(locale, {
+        ...opts,
         ...(timeZone ? { timeZone } : {}),
       })
       .toUpperCase();
   } catch {
-    return dt
-      .toLocaleDateString("en-US", {
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-      })
-      .toUpperCase();
+    return dt.toLocaleDateString(locale, opts).toUpperCase();
+  }
+}
+
+export function formatShortDate(
+  isoDate: string,
+  timeZone?: string,
+  lang: "vi" | "en" = "vi"
+): string {
+  const dt = new Date(isoDate);
+  const locale = lang === "vi" ? "vi-VN" : "en-US";
+  const opts: Intl.DateTimeFormatOptions =
+    lang === "vi"
+      ? { day: "2-digit", month: "2-digit" }
+      : { month: "short", day: "numeric" };
+  try {
+    return dt.toLocaleDateString(locale, {
+      ...opts,
+      ...(timeZone ? { timeZone } : {}),
+    });
+  } catch {
+    return dt.toLocaleDateString(locale, opts);
+  }
+}
+
+export function formatDateTimeReadable(
+  isoDate: string,
+  timeZone?: string,
+  lang: "vi" | "en" = "vi"
+): string {
+  const dt = new Date(isoDate);
+  const locale = lang === "vi" ? "vi-VN" : "en-US";
+  try {
+    return dt.toLocaleString(locale, {
+      dateStyle: "medium",
+      timeStyle: "short",
+      ...(timeZone ? { timeZone } : {}),
+    });
+  } catch {
+    return dt.toLocaleString(locale, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
   }
 }
 
@@ -142,52 +186,100 @@ export function formatTimeShort(isoDate: string, timeZone?: string): string {
   }
 }
 
-export function formatChannelTag(channel: string): string {
+export function formatChannelTag(channel: string, lang: "vi" | "en" = "vi"): string {
+  if (lang === "vi") {
+    switch (channel) {
+      case "email":
+        return "Email";
+      case "batch_screenshot":
+        return "Ảnh chụp";
+      case "receipt_photo":
+        return "Hóa đơn";
+      case "voice":
+        return "Giọng nói";
+      case "quick_text":
+        return "Ghi nhanh";
+      case "csv_pdf":
+        return "Sao kê";
+      case "reconciliation":
+        return "Cập nhật số dư";
+      default:
+        return channel;
+    }
+  }
   switch (channel) {
     case "email":
-      return "EMAIL";
+      return "Email";
     case "batch_screenshot":
-      return "SCREENSHOT";
+      return "Screenshot";
     case "receipt_photo":
-      return "RECEIPT";
+      return "Receipt";
     case "voice":
-      return "VOICE";
+      return "Voice";
     case "quick_text":
-      return "TEXT";
+      return "Quick note";
     case "csv_pdf":
-      return "CSV/PDF";
+      return "Statement";
     case "reconciliation":
-      return "RECONCILE";
+      return "Balance update";
     default:
-      return channel.toUpperCase();
+      return channel;
   }
 }
 
-export function formatCategoryName(slug: string | null | undefined): string {
-  if (!slug) return "Uncategorized";
-  const map: Record<string, string> = {
+export function formatCategoryName(
+  slug: string | null | undefined,
+  lang: "vi" | "en" = "en"
+): string {
+  if (!slug) return lang === "vi" ? "Chưa phân loại" : "Uncategorized";
+  const viMap: Record<string, string> = {
+    food_dining: "Ăn uống",
+    groceries: "Đi chợ & Siêu thị",
+    convenience_store: "Cửa hàng tiện lợi",
+    transport: "Di chuyển & Tàu xe",
+    housing_rent: "Nhà ở & Tiền thuê",
+    utilities: "Điện nước & Viễn thông",
+    shopping: "Mua sắm",
+    health_medical: "Sức khỏe & Y tế",
+    entertainment: "Giải trí",
+    subscriptions: "Gói đăng ký",
+    education: "Giáo dục",
+    family_support: "Gửi gia đình",
+    travel: "Du lịch",
+    fees_fx: "Phí ngân hàng & FX",
+    other_expense: "Khác",
+    salary: "Lương",
+    freelance_bonus: "Thưởng & Thu nhập thêm",
+    refund_cashback: "Hoàn tiền",
+    other_income: "Thu nhập khác",
+    internal_transfer: "Chuyển khoản nội bộ",
+    card_repayment: "Thanh toán thẻ tín dụng",
+    balance_adjustment: "Điều chỉnh số dư",
+  };
+  const enMap: Record<string, string> = {
     food_dining: "Food & Dining",
     groceries: "Groceries",
-    convenience_store: "Konbini",
-    transport: "Transport",
+    convenience_store: "Convenience Store",
+    transport: "Transport & Transit",
     housing_rent: "Housing & Rent",
-    utilities: "Utilities",
+    utilities: "Utilities & Telecom",
     shopping: "Shopping",
-    health_medical: "Health",
+    health_medical: "Health & Medical",
     entertainment: "Entertainment",
     subscriptions: "Subscriptions",
     education: "Education",
     family_support: "Family Support",
     travel: "Travel",
-    fees_fx: "FX & Fees",
+    fees_fx: "Bank & FX Fees",
     other_expense: "Other",
     salary: "Salary",
-    freelance_bonus: "Bonus",
-    refund_cashback: "Refund",
-    other_income: "Income",
-    internal_transfer: "Transfer",
-    card_repayment: "Card Payment",
-    balance_adjustment: "Balance Drift",
+    freelance_bonus: "Bonus & Side Income",
+    refund_cashback: "Refund & Cashback",
+    other_income: "Other Income",
+    internal_transfer: "Internal Transfer",
+    card_repayment: "Credit Card Payment",
+    balance_adjustment: "Balance Adjustment",
   };
-  return map[slug] ?? slug.replace(/_/g, " ");
+  const key = slug.trim().toLowerCase();
+  return (lang === "vi" ? viMap[key] : enMap[key]) ?? slug.replace(/_/g, " ");
 }

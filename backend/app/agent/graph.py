@@ -23,7 +23,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Literal, TypedDict, cast
 
 from langgraph.graph import END, START, StateGraph
@@ -47,6 +47,217 @@ AgentIntent = Literal[
     "reconcile_balance",
     "general_guidance",
 ]
+AgentLocale = Literal["vi", "en", "ja"]
+
+_ZERO_DECIMAL_CURRENCIES: frozenset[str] = frozenset({"JPY", "VND", "KRW"})
+
+_VI_DIACRITIC_RE = re.compile(
+    r"[ăâđêôơưàáạảãầấậẩẫằắặẳẵèéẹẻẽềếệểễìíịỉĩòóọỏõồốộổỗờớợởỡùúụủũừứựửữỳýỵỷỹ]",
+    re.IGNORECASE,
+)
+_JA_KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
+_VI_KEYWORDS: tuple[str, ...] = (
+    "bao nhieu",
+    "thang nay",
+    "hom nay",
+    "chi tieu",
+    "an toan",
+    "dinh ky",
+    "bat thuong",
+    "doi chieu",
+    "danh muc",
+    "tong chi",
+    "so sanh",
+    "goi dang ky",
+    "tu tru tien",
+)
+
+_CATEGORY_LABELS_VI: dict[str, str] = {
+    "food_dining": "Ăn uống",
+    "groceries": "Đi chợ & Siêu thị",
+    "convenience_store": "Cửa hàng tiện lợi",
+    "transport": "Di chuyển & Tàu xe",
+    "housing_rent": "Nhà ở & Tiền thuê",
+    "utilities": "Điện nước & Viễn thông",
+    "shopping": "Mua sắm",
+    "health_medical": "Sức khỏe & Y tế",
+    "entertainment": "Giải trí",
+    "subscriptions": "Gói đăng ký",
+    "education": "Giáo dục",
+    "family_support": "Gửi gia đình",
+    "travel": "Du lịch",
+    "fees_fx": "Phí ngân hàng & FX",
+    "other_expense": "Khác",
+    "salary": "Lương",
+    "freelance_bonus": "Thưởng & Thu nhập thêm",
+    "refund_cashback": "Hoàn tiền",
+    "other_income": "Thu nhập khác",
+    "internal_transfer": "Chuyển khoản nội bộ",
+    "card_repayment": "Thanh toán thẻ tín dụng",
+    "balance_adjustment": "Điều chỉnh số dư",
+}
+
+_CATEGORY_LABELS_EN: dict[str, str] = {
+    "food_dining": "Food & Dining",
+    "groceries": "Groceries",
+    "convenience_store": "Convenience Store",
+    "transport": "Transport & Transit",
+    "housing_rent": "Housing & Rent",
+    "utilities": "Utilities & Telecom",
+    "shopping": "Shopping",
+    "health_medical": "Health & Medical",
+    "entertainment": "Entertainment",
+    "subscriptions": "Subscriptions",
+    "education": "Education",
+    "family_support": "Family Support",
+    "travel": "Travel",
+    "fees_fx": "Bank & FX Fees",
+    "other_expense": "Other",
+    "salary": "Salary",
+    "freelance_bonus": "Bonus & Side Income",
+    "refund_cashback": "Refund & Cashback",
+    "other_income": "Other Income",
+    "internal_transfer": "Internal Transfer",
+    "card_repayment": "Credit Card Payment",
+    "balance_adjustment": "Balance Adjustment",
+}
+
+_ACCOUNT_TYPE_LABELS_VI: dict[str, str] = {
+    "bank": "Ngân hàng",
+    "e_wallet": "Ví điện tử",
+    "credit_card": "Thẻ tín dụng",
+    "cash": "Tiền mặt",
+}
+
+_ACCOUNT_TYPE_LABELS_EN: dict[str, str] = {
+    "bank": "Bank",
+    "e_wallet": "E-wallet",
+    "credit_card": "Credit card",
+    "cash": "Cash",
+}
+
+_CADENCE_LABELS_VI: dict[str, str] = {
+    "monthly": "tháng",
+    "weekly": "tuần",
+    "yearly": "năm",
+}
+
+
+def detect_locale(
+    question: str,
+    explicit_locale: AgentLocale | None = None,
+) -> AgentLocale:
+    """Resolve response locale from explicit request or question language cues."""
+    if explicit_locale in ("vi", "en", "ja"):
+        return explicit_locale
+    if _VI_DIACRITIC_RE.search(question):
+        return "vi"
+    lower = question.lower()
+    if any(kw in lower for kw in _VI_KEYWORDS):
+        return "vi"
+    if _JA_KANA_RE.search(question):
+        return "ja"
+    return "en"
+
+
+def format_money_prose(
+    value: Decimal | str | int | float,
+    currency: str,
+    *,
+    signed: bool = False,
+) -> str:
+    """Format monetary values naturally for human prose using exact Decimal rounding."""
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return f"{value} {currency.upper()}"
+
+    ccy = currency.upper()
+    sign = "-" if dec < 0 else ("+" if signed and dec > 0 else "")
+    abs_dec = abs(dec)
+
+    if ccy in _ZERO_DECIMAL_CURRENCIES:
+        rounded = abs_dec.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        num_str = f"{rounded:,.0f}"
+    else:
+        rounded = abs_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        num_str = f"{rounded:,.2f}"
+
+    symbols = {"JPY": "¥", "VND": "₫", "USD": "$", "EUR": "€", "KRW": "₩"}
+    sym = symbols.get(ccy)
+    if sym:
+        return f"{sign}{sym}{num_str}"
+    return f"{sign}{num_str} {ccy}"
+
+
+def _format_pct_prose(value: Decimal | str | int | float) -> str:
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(str(value))
+        rounded = dec.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        text = f"{rounded:.1f}"
+        return text[:-2] if text.endswith(".0") else text
+    except (InvalidOperation, ValueError):
+        return str(value)
+
+
+def _localize_category(slug_or_label: str | None, locale: AgentLocale) -> str:
+    if not slug_or_label:
+        return "Khác" if locale == "vi" else "Other"
+    key = slug_or_label.strip().lower()
+    if locale == "vi":
+        return _CATEGORY_LABELS_VI.get(key, slug_or_label)
+    return _CATEGORY_LABELS_EN.get(key, slug_or_label)
+
+
+def _format_sql_row_preview(
+    row: dict[str, Any],
+    base_ccy: str,
+    locale: AgentLocale,
+) -> str:
+    row_ccy = str(row.get("currency") or row.get("currency_original") or base_ccy).upper()
+    parts: list[str] = []
+    for col, val in row.items():
+        if val is None:
+            continue
+        low = col.lower()
+        if low in ("currency", "currency_original") and any(
+            k.lower()
+            in (
+                "total_original",
+                "amount_original",
+                "current_balance",
+                "balance_original",
+                "net_spending",
+            )
+            for k in row
+        ):
+            continue
+        if low == "category_slug":
+            parts.append(_localize_category(str(val), locale))
+        elif low == "account_type":
+            at_key = str(val).strip().lower()
+            parts.append(
+                _ACCOUNT_TYPE_LABELS_VI.get(at_key, str(val))
+                if locale == "vi"
+                else _ACCOUNT_TYPE_LABELS_EN.get(at_key, str(val))
+            )
+        elif low in ("merchant_raw_sanitized", "merchant_normalized", "name", "currency_original"):
+            parts.append(str(val))
+        elif low in ("total_base", "total_amount_base", "amount_base", "balance_base"):
+            parts.append(format_money_prose(val, base_ccy))
+        elif low in (
+            "total_original",
+            "amount_original",
+            "current_balance",
+            "balance_original",
+            "net_spending",
+        ):
+            parts.append(format_money_prose(val, row_ccy))
+        elif low in ("tx_count", "transaction_count"):
+            parts.append(f"{val} giao dịch" if locale == "vi" else f"{val} tx")
+        else:
+            parts.append(f"{val}")
+    return " · ".join(parts)
 
 
 class RouterDecision(BaseModel):
@@ -90,6 +301,7 @@ class AgentGraphState(TypedDict, total=False):
     framed_question: str
     as_of_date: str
     base_currency: str
+    locale: AgentLocale
     intent: AgentIntent
     selected_tool: str | None
     tool_args: dict[str, Any]
@@ -134,6 +346,7 @@ def _deterministic_route(
             "spend today",
             "daily budget",
             "chi tiêu an toàn",
+            "tiêu an toàn",
             "an toàn",
             "使えるお金",
         )
@@ -204,6 +417,9 @@ def _deterministic_route(
             "ghost",
             "renewal",
             "định kỳ",
+            "gói đăng ký",
+            "tự trừ tiền",
+            "gia hạn",
             "サブスク",
             "固定費",
         )
@@ -589,9 +805,10 @@ class FinancialAgent:
         }
 
     async def _synthesizer_node(self, state: AgentGraphState) -> AgentGraphState:
-        """Synthesize concise grounded answer strictly from deterministic tool outputs."""
+        """Synthesize warm, concise grounded prose strictly from deterministic tool outputs."""
         path = [*state.get("execution_path", []), "synthesizer_node"]
         base_ccy = state["base_currency"]
+        locale: AgentLocale = state.get("locale") or detect_locale(state["question"])
         intent = state.get("intent", "general_guidance")
         tool_name = state.get("selected_tool")
         tool_result = state.get("tool_result")
@@ -605,10 +822,23 @@ class FinancialAgent:
         )
 
         if error and not tool_result and not sql_rows:
-            answer = (
-                f"I could not complete that query safely: {error}. "
-                "Try asking for Safe-to-Spend, spending breakdown, subscriptions, or anomalies."
-            )
+            if locale == "vi":
+                answer = (
+                    "Mình chưa thể trả lời câu hỏi này lúc này. "
+                    "Bạn thử hỏi về số tiền có thể tiêu an toàn hôm nay, "
+                    "chi tiêu tháng này, gói đăng ký định kỳ hoặc khoản chi bất thường nhé."
+                )
+            elif locale == "ja":
+                answer = (
+                    "この質問には現在お答えできませんでした。"
+                    "今日使えるお金、今月の支出内訳、定期支払い、または異常な支出について聞いてみてください。"
+                )
+            else:
+                answer = (
+                    "I could not complete that request right now. "
+                    "Try asking about your safe-to-spend amount, spending breakdown, "
+                    "recurring subscriptions, or unusual spending."
+                )
         elif tool_name == "calculate_safe_to_spend" and tool_result:
             badge = "typed_tool"
             sts_total = tool_result["safe_to_spend_total"]
@@ -618,13 +848,53 @@ class FinancialAgent:
             obligations = tool_result["upcoming_obligations_base"]
             savings = tool_result["monthly_savings_target_base"]
             days_rem = tool_result["days_remaining"]
-            answer = (
-                f"Your Safe-to-Spend is {sts_total} {base_ccy} for the remaining {days_rem} days "
-                f"({sts_daily} {base_ccy}/day, {sts_weekly} {base_ccy}/week). "
-                f"Computed deterministically from {liquid} {base_ccy} liquid balances "
-                f"minus {obligations} {base_ccy} upcoming confirmed obligations "
-                f"and {savings} {base_ccy} monthly savings target."
-            )
+
+            total_fmt = format_money_prose(sts_total, base_ccy)
+            daily_fmt = format_money_prose(sts_daily, base_ccy)
+            weekly_fmt = format_money_prose(sts_weekly, base_ccy)
+            liquid_fmt = format_money_prose(liquid, base_ccy)
+            ob_fmt = format_money_prose(obligations, base_ccy)
+            sav_fmt = format_money_prose(savings, base_ccy)
+            is_tight = Decimal(str(sts_total)) <= Decimal("0")
+
+            if locale == "vi":
+                if is_tight:
+                    answer = (
+                        f"Ngân sách tháng này đang hơi sát ({total_fmt} cho {days_rem} ngày "
+                        f"còn lại, khoảng {daily_fmt}/ngày). Hiện bạn có {liquid_fmt}, trừ "
+                        f"{ob_fmt} hóa đơn sắp tới và {sav_fmt} mục tiêu tiết kiệm — "
+                        "bạn có thể cập nhật lại số dư hoặc điều chỉnh mục tiêu tiết kiệm nhé."
+                    )
+                else:
+                    answer = (
+                        f"Hôm nay bạn có thể tiêu an toàn {daily_fmt}/ngày "
+                        f"(tổng còn {total_fmt} cho {days_rem} ngày còn lại, "
+                        f"khoảng {weekly_fmt}/tuần). Tính từ {liquid_fmt} đang có, "
+                        f"trừ {ob_fmt} hóa đơn sắp tới và {sav_fmt} mục tiêu tiết kiệm."
+                    )
+            elif locale == "ja":
+                answer = (
+                    f"残り{days_rem}日間で安心して使える金額は合計{total_fmt}"
+                    f"（1日あたり{daily_fmt}、週あたり{weekly_fmt}）です。"
+                    f"現在の残高{liquid_fmt}から、今後の固定費{ob_fmt}と"
+                    f"貯蓄目標{sav_fmt}を差し引いて計算しています。"
+                )
+            else:
+                if is_tight:
+                    answer = (
+                        f"Your budget is tight for the remaining {days_rem} days "
+                        f"({total_fmt} left, or {daily_fmt}/day). You have {liquid_fmt} available "
+                        f"after setting aside {ob_fmt} for upcoming bills and {sav_fmt} "
+                        "for your savings goal."
+                    )
+                else:
+                    answer = (
+                        f"You can safely spend {daily_fmt}/day ({total_fmt} left for the "
+                        f"remaining {days_rem} days, or {weekly_fmt}/week). That's based on "
+                        f"{liquid_fmt} available minus {ob_fmt} in upcoming bills and "
+                        f"{sav_fmt} for your savings goal."
+                    )
+
             citations = [
                 {
                     "label": "Safe-to-Spend Total",
@@ -668,18 +938,57 @@ class FinancialAgent:
             net_total = tool_result["total_net_spending_base"]
             tx_cnt = tool_result["transaction_count"]
             buckets = tool_result.get("buckets", [])
-            top_parts = [
-                f"{b['label']}: {b['net_spending']} {b['currency']} ({b['share_pct']}%)"
-                for b in buckets[:5]
-            ]
-            top_str = "; ".join(top_parts) if top_parts else "No expense transactions in this range"
-            answer = (
-                f"Total net spending from {tool_result['start_date']} to {tool_result['end_date']} "
-                f"is {net_total} {base_ccy} across {tx_cnt} transactions "
-                f"(transfers, adjustments, and merged duplicates excluded). "
-                "top breakdown: "
-                f"{top_str}."
-            )
+            group_by = str(tool_result.get("group_by", "category"))
+            net_fmt = format_money_prose(net_total, base_ccy)
+
+            top_parts: list[str] = []
+            for b in buckets[:5]:
+                raw_label = str(b.get("key") if group_by == "category" else b.get("label", ""))
+                disp_label = (
+                    _localize_category(raw_label, locale)
+                    if group_by == "category"
+                    else str(b.get("label", raw_label))
+                )
+                amt_fmt = format_money_prose(b["net_spending"], str(b["currency"]))
+                pct_fmt = _format_pct_prose(b["share_pct"])
+                top_parts.append(f"{disp_label}: {amt_fmt} ({pct_fmt}%)")
+
+            if locale == "vi":
+                if top_parts:
+                    answer = (
+                        f"Từ {tool_result['start_date']} đến {tool_result['end_date']}, "
+                        f"bạn đã chi tổng cộng {net_fmt} qua {tx_cnt} giao dịch. "
+                        f"Chi nhiều nhất: {'; '.join(top_parts)}."
+                    )
+                else:
+                    answer = (
+                        f"Từ {tool_result['start_date']} đến {tool_result['end_date']}, "
+                        f"chưa có khoản chi nào được ghi nhận ({net_fmt})."
+                    )
+            elif locale == "ja":
+                if top_parts:
+                    answer = (
+                        f"{tool_result['start_date']}〜{tool_result['end_date']}の支出合計は"
+                        f"{net_fmt}（{tx_cnt}件）です。主な内訳：{'、'.join(top_parts)}。"
+                    )
+                else:
+                    answer = (
+                        f"{tool_result['start_date']}〜{tool_result['end_date']}の支出は"
+                        f"ありません（{net_fmt}）。"
+                    )
+            else:
+                if top_parts:
+                    answer = (
+                        f"You spent {net_fmt} across {tx_cnt} transactions from "
+                        f"{tool_result['start_date']} to {tool_result['end_date']}. "
+                        f"Top spending: {'; '.join(top_parts)}."
+                    )
+                else:
+                    answer = (
+                        f"No spending transactions were recorded from "
+                        f"{tool_result['start_date']} to {tool_result['end_date']} ({net_fmt})."
+                    )
+
             citations.append(
                 {
                     "label": "Total Net Spending",
@@ -702,19 +1011,54 @@ class FinancialAgent:
             subs = tool_result.get("subscriptions", [])
             monthly_eq = tool_result["total_monthly_equivalent_base"]
             upcoming = tool_result.get("upcoming_within_3_days", [])
+            monthly_fmt = format_money_prose(monthly_eq, base_ccy)
+
             if subs:
-                names = ", ".join(
-                    f"{s['merchant']} "
-                    f"({s['average_amount_original']} {s['currency']}/{s['cadence']})"
-                    for s in subs[:5]
-                )
-                answer = (
-                    f"Detected {len(subs)} recurring subscription(s) totaling "
-                    f"{monthly_eq} {base_ccy}/month equivalent: {names}. "
-                    f"{len(upcoming)} renewal(s) due within 3 days."
-                )
+                if locale == "vi":
+                    names = ", ".join(
+                        f"{s['merchant']} ("
+                        f"{format_money_prose(s['average_amount_original'], str(s['currency']))}/"
+                        f"{_CADENCE_LABELS_VI.get(str(s['cadence']), str(s['cadence']))})"
+                        for s in subs[:5]
+                    )
+                    due_note = (
+                        f" Có {len(upcoming)} khoản sắp tự trừ tiền trong 3 ngày tới."
+                        if upcoming
+                        else " Chưa có khoản nào sắp đến hạn trong 3 ngày tới."
+                    )
+                    answer = (
+                        f"Mình phát hiện {len(subs)} khoản định kỳ, tổng khoảng "
+                        f"{monthly_fmt}/tháng: {names}.{due_note}"
+                    )
+                elif locale == "ja":
+                    names = "、".join(
+                        f"{s['merchant']}（"
+                        f"{format_money_prose(s['average_amount_original'], str(s['currency']))}）"
+                        for s in subs[:5]
+                    )
+                    answer = (
+                        f"{len(subs)}件の定期支払いが見つかりました（月換算 {monthly_fmt}）："
+                        f"{names}。3日以内の更新予定は{len(upcoming)}件です。"
+                    )
+                else:
+                    names = ", ".join(
+                        f"{s['merchant']} ("
+                        f"{format_money_prose(s['average_amount_original'], str(s['currency']))}/"
+                        f"{s['cadence']})"
+                        for s in subs[:5]
+                    )
+                    answer = (
+                        f"Found {len(subs)} recurring subscription(s) totaling about "
+                        f"{monthly_fmt}/month: {names}. "
+                        f"{len(upcoming)} renewal(s) coming up within 3 days."
+                    )
             else:
-                answer = "No recurring subscriptions were detected in the lookback window."
+                if locale == "vi":
+                    answer = "Chưa phát hiện gói đăng ký hay khoản trừ tiền định kỳ nào gần đây."
+                elif locale == "ja":
+                    answer = "最近の履歴から定期支払いは見つかりませんでした。"
+                else:
+                    answer = "No recurring subscriptions were found in your recent history."
             citations.append(
                 {
                     "label": "Monthly Recurring Equivalent",
@@ -727,8 +1071,44 @@ class FinancialAgent:
             badge = "typed_tool"
             anoms = tool_result.get("anomalies", [])
             if anoms:
-                summary = "; ".join(a["explanation"] for a in anoms[:3])
-                answer = f"Found {len(anoms)} spending anomalie(s): {summary}"
+                parts: list[str] = []
+                for a in anoms[:3]:
+                    cur_fmt = format_money_prose(a["current_amount_base"], base_ccy)
+                    base_fmt = format_money_prose(a["baseline_amount_base"], base_ccy)
+                    ratio = a["ratio"]
+                    if a.get("anomaly_type") == "category_spike":
+                        cat_lbl = _localize_category(a.get("category_slug"), locale)
+                        if locale == "vi":
+                            parts.append(
+                                f"{cat_lbl} tăng lên {cur_fmt} "
+                                f"(gấp {ratio} lần mức thường {base_fmt})"
+                            )
+                        else:
+                            parts.append(
+                                f"{cat_lbl} reached {cur_fmt} ({ratio}× your usual {base_fmt})"
+                            )
+                    else:
+                        merch = str(a.get("merchant") or a.get("title") or "")
+                        if locale == "vi":
+                            parts.append(
+                                f"{merch} hết {cur_fmt} (gấp {ratio} lần mức thường {base_fmt})"
+                            )
+                        else:
+                            parts.append(
+                                f"{merch} was {cur_fmt} ({ratio}× your usual {base_fmt})"
+                            )
+
+                if locale == "vi":
+                    answer = (
+                        f"Phát hiện {len(anoms)} khoản chi cao bất thường so với thói quen "
+                        f"gần đây: {'; '.join(parts)}."
+                    )
+                elif locale == "ja":
+                    ja_joined = "；".join(parts)
+                    answer = f"{len(anoms)}件の通常より高い支出が見つかりました：{ja_joined}。"
+                else:
+                    answer = f"Spotted {len(anoms)} unusual spending spike(s): {'; '.join(parts)}."
+
                 for a in anoms[:5]:
                     citations.append(
                         {
@@ -739,33 +1119,60 @@ class FinancialAgent:
                         }
                     )
             else:
-                answer = "No unusual spending spikes or outlier transactions detected."
+                if locale == "vi":
+                    answer = (
+                        "Chi tiêu gần đây của bạn rất ổn định, "
+                        "chưa có khoản nào tăng bất thường so với bình thường."
+                    )
+                elif locale == "ja":
+                    answer = "最近の支出は安定しており、異常な増加は見つかりませんでした。"
+                else:
+                    answer = "Your recent spending looks steady with no unusual spikes."
         elif tool_name == "reconcile_account_balance" and tool_result:
             badge = "typed_tool"
-            answer = str(tool_result["message"])
+            acct_name = str(tool_result["account_name"])
+            acct_ccy = str(tool_result["currency"])
+            actual_fmt = format_money_prose(tool_result["actual_balance"], acct_ccy)
+            drift_fmt = format_money_prose(tool_result["drift_original"], acct_ccy, signed=True)
+            if locale == "vi":
+                answer = (
+                    f"Đã cập nhật số dư {acct_name} thành {actual_fmt} "
+                    f"(chênh lệch {drift_fmt})."
+                )
+            elif locale == "ja":
+                answer = f"{acct_name}の残高を{actual_fmt}に更新しました（差額 {drift_fmt}）。"
+            else:
+                answer = (
+                    f"Updated {acct_name} balance to {actual_fmt} (difference {drift_fmt})."
+                )
             citations = [
                 {
                     "label": "Actual Balance",
                     "value": str(tool_result["actual_balance"]),
-                    "currency": str(tool_result["currency"]),
+                    "currency": acct_ccy,
                     "source": tool_name,
                 },
                 {
                     "label": "Unlogged Cash / Drift",
                     "value": str(tool_result["drift_original"]),
-                    "currency": str(tool_result["currency"]),
+                    "currency": acct_ccy,
                     "source": tool_name,
                 },
             ]
         elif badge == "sandboxed_sql":
             if sql_rows:
                 preview = "; ".join(
-                    ", ".join(f"{k}={v}" for k, v in row.items()) for row in sql_rows[:5]
+                    _format_sql_row_preview(row, base_ccy, locale) for row in sql_rows[:5]
                 )
-                answer = (
-                    f"Executed sandboxed read-only SQL query and returned {len(sql_rows)} row(s): "
-                    f"{preview}."
-                )
+                if locale == "vi":
+                    answer = (
+                        f"Mình đã kiểm tra sổ chi tiêu và tìm thấy {len(sql_rows)} mục: "
+                        f"{preview}."
+                    )
+                elif locale == "ja":
+                    answer = f"家計データから{len(sql_rows)}件の結果が見つかりました：{preview}。"
+                else:
+                    answer = f"Here's what I found across {len(sql_rows)} result(s): {preview}."
                 for idx, row in enumerate(sql_rows[:5]):
                     citations.append(
                         {
@@ -776,14 +1183,31 @@ class FinancialAgent:
                         }
                     )
             else:
-                answer = "Sandboxed read-only SQL query succeeded and returned 0 rows."
+                if locale == "vi":
+                    answer = "Chưa có dữ liệu chi tiêu phù hợp với câu hỏi này."
+                elif locale == "ja":
+                    answer = "該当する支出データは見つかりませんでした。"
+                else:
+                    answer = "No matching spending records were found for that question."
         else:
             badge = "guidance"
-            answer = (
-                "I can calculate your multi-currency Safe-to-Spend, break down spending by "
-                "category/merchant/currency, hunt recurring subscriptions, spot anomalies, "
-                "reconcile cash drift, or run sandboxed read-only analytical queries."
-            )
+            if locale == "vi":
+                answer = (
+                    "Mình có thể giúp bạn xem hôm nay tiêu an toàn được bao nhiêu, "
+                    "phân tích chi tiêu theo danh mục hoặc theo tiền Yên/VND, "
+                    "kiểm tra gói đăng ký sắp gia hạn, hoặc phát hiện khoản chi bất thường."
+                )
+            elif locale == "ja":
+                answer = (
+                    "今日安心して使える金額、カテゴリ別やJPY/VND別の支出内訳、"
+                    "定期支払いのチェック、通常より高い支出の検出などをお手伝いできます。"
+                )
+            else:
+                answer = (
+                    "I can check how much is safe to spend today, break down your spending "
+                    "by category or currency (JPY/VND), spot upcoming subscriptions, "
+                    "or highlight unusual spending spikes."
+                )
 
         elapsed_ms = int(
             (time.perf_counter() - float(state.get("started_at_perf", time.perf_counter()))) * 1000
@@ -825,6 +1249,7 @@ class FinancialAgent:
         user_id: uuid.UUID,
         question: str,
         as_of_date: date | None = None,
+        locale: AgentLocale | None = None,
     ) -> AgentChatResponse:
         """Execute the compiled LangGraph state machine for `user_id` and return response."""
         trace_id = self._gateway.tracer.new_trace_id()
@@ -837,11 +1262,13 @@ class FinancialAgent:
             base_currency = user_row.base_currency.upper()
 
         effective_date = as_of_date or datetime.now(UTC).date()
+        resolved_locale = detect_locale(question, locale)
         initial_state: AgentGraphState = {
             "user_id": str(user_id),
             "question": question,
             "as_of_date": effective_date.isoformat(),
             "base_currency": base_currency,
+            "locale": resolved_locale,
             "sql_attempts": 0,
             "sql_validation_log": [],
             "sql_columns": [],
@@ -860,6 +1287,7 @@ class FinancialAgent:
         user_id: uuid.UUID,
         question: str,
         as_of_date: date | None = None,
+        locale: AgentLocale | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield node-by-node progress events followed by the final grounded response payload."""
         trace_id = self._gateway.tracer.new_trace_id()
@@ -872,11 +1300,13 @@ class FinancialAgent:
             base_currency = user_row.base_currency.upper()
 
         effective_date = as_of_date or datetime.now(UTC).date()
+        resolved_locale = detect_locale(question, locale)
         state: AgentGraphState = {
             "user_id": str(user_id),
             "question": question,
             "as_of_date": effective_date.isoformat(),
             "base_currency": base_currency,
+            "locale": resolved_locale,
             "sql_attempts": 0,
             "sql_validation_log": [],
             "sql_columns": [],

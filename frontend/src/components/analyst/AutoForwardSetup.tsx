@@ -7,37 +7,27 @@ import {
   ChevronUp,
   Copy,
   ExternalLink,
+  Info,
   Mail,
   ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { confirmEmailForwarding } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import type { UserProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type ProviderKey = "gmail" | "proton";
 type RegionKey = "japan" | "vietnam" | "both";
 
-const FILTER_PRESETS: Record<RegionKey, { label: string; banks: string; query: string }> = {
-  japan: {
-    label: "Japan",
-    banks: "MUFG · PayPay Card · Rakuten · SMBC · Amazon JP · Wise",
-    query:
-      "from:(mufg.jp OR paypay-card.co.jp OR rakuten-card.co.jp OR smbc-card.com OR amazon.co.jp OR wise.com)",
-  },
-  vietnam: {
-    label: "Vietnam",
-    banks: "VCB · TCB · MB · Grab · Shopee",
-    query:
-      "from:(vietcombank.com.vn OR techcombank.com.vn OR mbbank.com.vn OR grab.com OR shopee.vn)",
-  },
-  both: {
-    label: "Both",
-    banks: "Tokyo JPY + Saigon VND",
-    query:
-      "from:(mufg.jp OR paypay-card.co.jp OR rakuten-card.co.jp OR smbc-card.com OR amazon.co.jp OR wise.com OR vietcombank.com.vn OR techcombank.com.vn OR mbbank.com.vn OR grab.com OR shopee.vn)",
-  },
+const FILTER_QUERIES: Record<RegionKey, string> = {
+  japan:
+    "from:(mufg.jp OR paypay-card.co.jp OR rakuten-card.co.jp OR smbc-card.com OR amazon.co.jp OR wise.com)",
+  vietnam:
+    "from:(grab.com OR shopee.vn OR wise.com OR apple.com OR netflix.com OR vietcombank.com.vn OR techcombank.com.vn)",
+  both:
+    "from:(mufg.jp OR paypay-card.co.jp OR rakuten-card.co.jp OR smbc-card.com OR amazon.co.jp OR wise.com OR grab.com OR shopee.vn OR vietcombank.com.vn)",
 };
 
 interface AutoForwardSetupProps {
@@ -57,6 +47,7 @@ export function AutoForwardSetup({
   onUserUpdated,
   onToast,
 }: AutoForwardSetupProps) {
+  const { pick } = useI18n();
   const [expanded, setExpanded] = useState(
     autoExpand || user.gmail_forward_status === "pending_verification"
   );
@@ -80,7 +71,6 @@ export function AutoForwardSetup({
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      // Fallback for restricted browser contexts
       const ta = document.createElement("textarea");
       ta.value = text;
       ta.style.position = "fixed";
@@ -100,10 +90,15 @@ export function AutoForwardSetup({
     try {
       const updated = await confirmEmailForwarding(token);
       onUserUpdated(updated);
-      onToast("EMAIL FORWARDING CONFIRMED · AUTO-INGEST LIVE", "safe");
+      onToast(
+        pick("Đã xác nhận chuyển tiếp email thành công", "Email forwarding confirmed"),
+        "safe"
+      );
     } catch (err) {
       onToast(
-        err instanceof Error ? err.message.toUpperCase() : "CONFIRM FAILED",
+        err instanceof Error
+          ? err.message
+          : pick("Xác nhận thất bại", "Confirmation failed"),
         "warn"
       );
     } finally {
@@ -111,14 +106,36 @@ export function AutoForwardSetup({
     }
   };
 
-  const preset = FILTER_PRESETS[region];
+  const regionMeta: Record<RegionKey, { label: string; banks: string }> = {
+    japan: {
+      label: pick("Nhật Bản", "Japan"),
+      banks: "MUFG · PayPay Card · Rakuten · SMBC · Amazon JP · Wise",
+    },
+    vietnam: {
+      label: pick("Việt Nam", "Vietnam"),
+      banks: pick(
+        "Grab · Shopee · Wise · Sao kê định kỳ",
+        "Grab · Shopee · Wise · Periodic statements"
+      ),
+    },
+    both: {
+      label: pick("Cả hai", "Both"),
+      banks: pick(
+        "Thẻ Nhật (MUFG · PayPay Card · Rakuten) + Grab · Shopee · Wise",
+        "Japan cards (MUFG · PayPay Card · Rakuten) + Grab · Shopee · Wise"
+      ),
+    },
+  };
+
+  const preset = regionMeta[region];
+  const presetQuery = FILTER_QUERIES[region];
   const isPending = user.gmail_forward_status === "pending_verification";
   const isVerified = user.gmail_forward_status === "verified";
 
   return (
     <section
       ref={sectionRef}
-      aria-label="Auto-Forward Email Setup"
+      aria-label={pick("Tự động ghi giao dịch từ Email", "Auto-Log from Email")}
       className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden"
     >
       {/* Auto-surfaced Verification Banner whenever backend captures Gmail/Proton verify email */}
@@ -130,19 +147,24 @@ export function AutoForwardSetup({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-[var(--accent-safe)]" />
-              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-safe)]">
-                FORWARDING VERIFICATION CAPTURED
+              <span className="text-xs font-semibold text-[var(--accent-safe)]">
+                {pick(
+                  "Đã nhận thư xác nhận chuyển tiếp",
+                  "Forwarding confirmation received"
+                )}
               </span>
             </div>
             {user.gmail_verify_code && (
               <span className="money-num rounded-full border border-[var(--accent-safe)]/30 bg-[var(--bg-surface)] px-2.5 py-0.5 text-xs font-semibold text-[var(--fg-primary)]">
-                CODE: {user.gmail_verify_code}
+                {pick("Mã", "Code")}: {user.gmail_verify_code}
               </span>
             )}
           </div>
           <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
-            Tier 0 Privacy Gate intercepted your forwarding verification email,
-            extracted the confirmation token, and dropped the raw message immediately.
+            {pick(
+              "AnFlow đã tự động nhận mã xác nhận chuyển tiếp email từ hộp thư của bạn và xóa ngay nội dung thư gốc. Nhấn nút bên dưới để hoàn tất.",
+              "AnFlow automatically received your email forwarding confirmation and cleared the original message immediately. Tap below to finish setup."
+            )}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -151,19 +173,21 @@ export function AutoForwardSetup({
               disabled={confirming}
               onClick={() => void handleConfirmForwarding()}
               data-testid="confirm-forwarding-btn"
-              className="font-mono text-[11px] uppercase tracking-[0.1em]"
+              className="text-xs font-semibold"
             >
               <Check className="h-3.5 w-3.5" />
-              {confirming ? "CONFIRMING..." : "Confirm Email Forwarding"}
+              {confirming
+                ? pick("Đang xác nhận...", "Confirming...")
+                : pick("Xác nhận liên kết email", "Confirm Email Forwarding")}
             </Button>
             {user.gmail_verify_url && (
               <a
                 href={user.gmail_verify_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-secondary)] hover:border-[var(--border-strong)]"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-xs font-medium text-[var(--fg-secondary)] hover:border-[var(--border-strong)]"
               >
-                PROVIDER LINK
+                {pick("Mở liên kết xác nhận", "Open link")}
                 <ExternalLink className="h-3 w-3" />
               </a>
             )}
@@ -184,16 +208,23 @@ export function AutoForwardSetup({
           </div>
           <div className="min-w-0">
             <p className="truncate text-sm font-medium text-[var(--fg-primary)]">
-              Upgrade to 100% Auto-Ingest
+              {pick("Tự động ghi từ Email", "Auto-log from Email")}
             </p>
-            <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--fg-muted)]">
-              DESKTOP SETUP · ZERO BANK CREDENTIALS
+            <p className="truncate text-[11px] text-[var(--fg-muted)]">
+              {pick(
+                "Cài trên máy tính · Không mật khẩu",
+                "Desktop setup · No bank login"
+              )}
             </p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Badge variant={isVerified ? "safe" : isPending ? "warn" : "outline"}>
-            {isVerified ? "VERIFIED" : isPending ? "VERIFY" : "OPTIONAL"}
+            {isVerified
+              ? pick("Đã bật", "Active")
+              : isPending
+                ? pick("Chờ xác nhận", "Verify")
+                : pick("Tùy chọn", "Optional")}
           </Badge>
           {expanded ? (
             <ChevronUp className="h-4 w-4 text-[var(--fg-muted)]" />
@@ -207,7 +238,12 @@ export function AutoForwardSetup({
         <div className="border-t border-[var(--border-hairline)] px-4 py-4 space-y-4">
           {/* Unique Alias Box */}
           <div className="space-y-1.5">
-            <span className="micro-label block">YOUR PRIVATE INGEST ALIAS</span>
+            <span className="block text-xs font-medium text-[var(--fg-secondary)]">
+              {pick(
+                "Địa chỉ email nhận biên lai riêng của bạn",
+                "Your private receipt email address"
+              )}
+            </span>
             <div className="flex items-center justify-between gap-2 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2">
               <span
                 data-testid="user-ingest-alias"
@@ -220,23 +256,31 @@ export function AutoForwardSetup({
                 variant="outline"
                 size="sm"
                 onClick={() =>
-                  void handleCopy(user.ingest_email, "alias", "COPIED INGEST ALIAS")
+                  void handleCopy(
+                    user.ingest_email,
+                    "alias",
+                    pick("Đã sao chép địa chỉ email", "Copied email address")
+                  )
                 }
-                className="shrink-0 font-mono text-[10px] uppercase tracking-[0.1em]"
+                className="shrink-0 text-xs font-medium"
               >
                 {copiedKey === "alias" ? (
                   <Check className="h-3.5 w-3.5 text-[var(--accent-safe)]" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
-                {copiedKey === "alias" ? "COPIED" : "COPY"}
+                {copiedKey === "alias"
+                  ? pick("Đã chép", "Copied")
+                  : pick("Sao chép", "Copy")}
               </Button>
             </div>
           </div>
 
-          {/* Provider Tabs: Gmail (Free) vs Proton Mail (Paid + Free Tip) */}
+          {/* Provider Tabs: Gmail (Free) vs Proton Mail */}
           <div className="space-y-2.5">
-            <span className="micro-label block">EMAIL PROVIDER GUIDE</span>
+            <span className="block text-xs font-medium text-[var(--fg-secondary)]">
+              {pick("Hướng dẫn cài đặt theo hộp thư", "Setup guide by email provider")}
+            </span>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -249,8 +293,8 @@ export function AutoForwardSetup({
                 )}
               >
                 <p className="text-xs font-semibold">Gmail</p>
-                <p className="font-mono text-[10px] uppercase opacity-75">
-                  FREE AUTO-FORWARD
+                <p className="text-[11px] opacity-80">
+                  {pick("Chuyển tiếp miễn phí", "Free auto-forward")}
                 </p>
               </button>
               <button
@@ -264,55 +308,67 @@ export function AutoForwardSetup({
                 )}
               >
                 <p className="text-xs font-semibold">Proton Mail</p>
-                <p className="font-mono text-[10px] uppercase opacity-75">
-                  PAID · PLUS / UNLIMITED
+                <p className="text-[11px] opacity-80">
+                  {pick("Gói trả phí · Plus+", "Paid · Plus / Unlimited")}
                 </p>
               </button>
             </div>
 
             {provider === "gmail" ? (
-              <ol className="space-y-1.5 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3.5 text-xs text-[var(--fg-secondary)] list-decimal list-inside">
+              <ol className="space-y-1.5 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3.5 text-xs leading-relaxed text-[var(--fg-secondary)] list-decimal list-inside">
                 <li>
-                  Open Gmail on desktop →{" "}
+                  {pick("Mở Gmail trên máy tính → ", "Open Gmail on desktop → ")}
                   <strong className="text-[var(--fg-primary)]">
-                    Settings → Forwarding and POP/IMAP
+                    {pick(
+                      "Cài đặt → Chuyển tiếp và POP/IMAP",
+                      "Settings → Forwarding and POP/IMAP"
+                    )}
                   </strong>
                   .
                 </li>
                 <li>
-                  Add{" "}
+                  {pick("Thêm địa chỉ ", "Add ")}
                   <span className="font-mono text-[var(--fg-primary)]">
                     {user.ingest_email}
-                  </span>{" "}
-                  — AnFlow intercepts Google&apos;s confirmation email automatically.
+                  </span>
+                  {pick(
+                    " — AnFlow tự nhận mã xác nhận của Google ngay trên màn hình này.",
+                    " — AnFlow receives Google's confirmation right here automatically."
+                  )}
                 </li>
                 <li>
-                  Create a filter using the 1-tap bank query below → select{" "}
-                  <strong className="text-[var(--fg-primary)]">Forward it to</strong>{" "}
-                  your AnFlow alias.
+                  {pick(
+                    "Tạo bộ lọc bằng dòng mẫu bên dưới → chọn ",
+                    "Create a filter using the template below → choose "
+                  )}
+                  <strong className="text-[var(--fg-primary)]">
+                    {pick("Chuyển tiếp đến", "Forward it to")}
+                  </strong>{" "}
+                  {pick("địa chỉ nhận biên lai của bạn.", "your AnFlow email.")}
                 </li>
               </ol>
             ) : (
-              <div className="space-y-2.5 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3.5 text-xs text-[var(--fg-secondary)]">
+              <div className="space-y-2.5 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3.5 text-xs leading-relaxed text-[var(--fg-secondary)]">
                 <p>
                   <strong className="text-[var(--fg-primary)]">
                     Proton Mail Plus / Unlimited:
                   </strong>{" "}
-                  Go to{" "}
+                  {pick("Vào ", "Go to ")}
                   <strong className="text-[var(--fg-primary)]">
                     Settings → Filters → Add Forwarding Rule
                   </strong>{" "}
-                  and forward matching bank domains to{" "}
+                  {pick("và chuyển tiếp email biên lai sang ", "and forward matching receipts to ")}
                   <span className="font-mono text-[var(--fg-primary)]">
                     {user.ingest_email}
                   </span>
                   .
                 </p>
                 <div className="rounded-[10px] border border-[var(--accent-warn)]/35 bg-[var(--accent-warn-soft)] p-2.5 text-[11px] leading-relaxed text-[var(--accent-warn)]">
-                  <strong>PROTON FREE TIP:</strong> Proton Free does not allow
-                  automatic email forwarding. Route MUFG / PayPay Card / bank
-                  alerts to a free Gmail address and forward from Gmail to AnFlow
-                  at $0, or keep using 1-tap Batch Screenshots on mobile.
+                  <strong>{pick("Mẹo cho Proton miễn phí:", "Proton Free tip:")}</strong>{" "}
+                  {pick(
+                    "Gói miễn phí của Proton chưa hỗ trợ tự chuyển tiếp. Bạn có thể nhận thông báo thẻ MUFG / PayPay Card qua Gmail miễn phí rồi chuyển sang AnFlow, hoặc chụp ảnh lịch sử trên điện thoại.",
+                    "Proton Free doesn't include auto-forwarding. Route Japan card alerts to a free Gmail inbox and forward to AnFlow at $0, or keep using History Screenshots on mobile."
+                  )}
                 </div>
               </div>
             )}
@@ -321,32 +377,51 @@ export function AutoForwardSetup({
           {/* Region Filter Presets */}
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="micro-label">REGION FILTER PRESET</span>
+              <span className="text-xs font-medium text-[var(--fg-secondary)]">
+                {pick("Bộ lọc theo khu vực", "Filter preset by region")}
+              </span>
               <div className="flex items-center gap-1.5">
                 {(["japan", "vietnam", "both"] as RegionKey[]).map((key) => (
                   <button
                     key={key}
                     type="button"
                     onClick={() => setRegion(key)}
+                    data-testid={`autoforward-region-${key}`}
                     className={cn(
-                      "min-h-[44px] rounded-full border px-3.5 font-mono text-[10px] uppercase tracking-[0.1em] transition-colors",
+                      "min-h-[44px] rounded-full border px-3.5 text-xs font-medium transition-colors",
                       region === key
                         ? "border-[var(--fg-primary)] bg-[var(--fg-primary)] text-[var(--bg-canvas)]"
                         : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]"
                     )}
                   >
-                    {FILTER_PRESETS[key].label}
+                    {regionMeta[key].label}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3 space-y-2">
-              <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
+            {/* Honest Vietnam Bank Reality Callout (aligned with docs/ROADMAP_V2.md) */}
+            {(region === "vietnam" || region === "both") && (
+              <div
+                data-testid="vietnam-email-reality-note"
+                className="flex items-start gap-2.5 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3 text-xs leading-relaxed text-[var(--fg-secondary)]"
+              >
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-safe)]" />
+                <p>
+                  {pick(
+                    "Lưu ý tại Việt Nam: VCB, TPBank, Agribank, MB và MoMo thường báo biến động số dư qua thông báo trong app ngân hàng (không gửi email ngay). Bộ lọc này dùng cho Grab · Shopee · Wise · Sao kê định kỳ; còn chi tiêu QR/ngân hàng hằng ngày bạn chỉ cần chụp 1 ảnh lịch sử giao dịch ở mục Ghi nhanh.",
+                    "Vietnam note: VCB, TPBank, Agribank, MB, and MoMo send real-time balance alerts via in-app push notifications rather than emails. This email filter captures Grab · Shopee · Wise · periodic statements, while daily VN bank/QR spending is fastest with 1 History Screenshot in Capture."
+                  )}
+                </p>
+              </div>
+            )}
+
+            <div className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3 space-y-2.5">
+              <p className="text-[11px] font-medium text-[var(--fg-secondary)]">
                 {preset.banks}
               </p>
               <p className="break-all font-mono text-[11px] leading-relaxed text-[var(--fg-primary)]">
-                {preset.query}
+                {presetQuery}
               </p>
               <Button
                 type="button"
@@ -354,19 +429,24 @@ export function AutoForwardSetup({
                 size="sm"
                 onClick={() =>
                   void handleCopy(
-                    preset.query,
+                    presetQuery,
                     "filter",
-                    `COPIED ${preset.label.toUpperCase()} BANK FILTER`
+                    pick(
+                      `Đã sao chép bộ lọc ${preset.label}`,
+                      `Copied ${preset.label} email filter`
+                    )
                   )
                 }
-                className="w-full font-mono text-[11px] uppercase tracking-[0.1em]"
+                className="w-full text-xs font-medium"
               >
                 {copiedKey === "filter" ? (
                   <Check className="h-3.5 w-3.5 text-[var(--accent-safe)]" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
-                {copiedKey === "filter" ? "FILTER COPIED" : "COPY 1-TAP FILTER"}
+                {copiedKey === "filter"
+                  ? pick("Đã sao chép bộ lọc", "Filter copied")
+                  : pick("Sao chép bộ lọc 1 chạm", "Copy 1-tap filter")}
               </Button>
             </div>
           </div>

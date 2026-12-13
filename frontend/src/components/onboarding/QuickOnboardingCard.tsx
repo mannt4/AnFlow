@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { completeOnboarding } from "@/lib/api";
 import { convertCurrencyDisplay, formatMoney } from "@/lib/format";
+import { localizeAccountType, useI18n } from "@/lib/i18n";
 import type { OnboardingAccountInput, OnboardingResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -25,7 +26,8 @@ type AccountKind = "bank" | "credit_card" | "e_wallet" | "cash";
 
 interface WalletPreset {
   id: string;
-  label: string;
+  labelVi: string;
+  labelEn: string;
   institution: string;
   accountType: AccountKind;
   defaultCurrency: PrimaryCurrency | "BASE";
@@ -44,7 +46,8 @@ interface StarterWalletDraft {
 const WALLET_PRESETS: WalletPreset[] = [
   {
     id: "mufg",
-    label: "MUFG",
+    labelVi: "MUFG",
+    labelEn: "MUFG",
     institution: "MUFG",
     accountType: "bank",
     defaultCurrency: "JPY",
@@ -52,7 +55,8 @@ const WALLET_PRESETS: WalletPreset[] = [
   },
   {
     id: "paypay",
-    label: "PayPay",
+    labelVi: "PayPay",
+    labelEn: "PayPay",
     institution: "PayPay",
     accountType: "e_wallet",
     defaultCurrency: "JPY",
@@ -60,7 +64,8 @@ const WALLET_PRESETS: WalletPreset[] = [
   },
   {
     id: "pasmo",
-    label: "PASMO",
+    labelVi: "PASMO",
+    labelEn: "PASMO",
     institution: "PASMO",
     accountType: "e_wallet",
     defaultCurrency: "JPY",
@@ -68,7 +73,8 @@ const WALLET_PRESETS: WalletPreset[] = [
   },
   {
     id: "vcb",
-    label: "VCB",
+    labelVi: "VCB",
+    labelEn: "VCB",
     institution: "Vietcombank",
     accountType: "bank",
     defaultCurrency: "VND",
@@ -76,7 +82,8 @@ const WALLET_PRESETS: WalletPreset[] = [
   },
   {
     id: "momo",
-    label: "MoMo",
+    labelVi: "MoMo",
+    labelEn: "MoMo",
     institution: "MoMo",
     accountType: "e_wallet",
     defaultCurrency: "VND",
@@ -84,7 +91,8 @@ const WALLET_PRESETS: WalletPreset[] = [
   },
   {
     id: "cash",
-    label: "Cash",
+    labelVi: "Tiền mặt",
+    labelEn: "Cash",
     institution: "Cash",
     accountType: "cash",
     defaultCurrency: "BASE",
@@ -121,11 +129,12 @@ function getDaysRemainingInMonth(timezone: string): number {
 
 function makeDraftFromPreset(
   preset: WalletPreset,
-  baseCurrency: PrimaryCurrency
+  baseCurrency: PrimaryCurrency,
+  lang: "vi" | "en"
 ): StarterWalletDraft {
   return {
     id: preset.id,
-    name: preset.label,
+    name: lang === "vi" ? preset.labelVi : preset.labelEn,
     institution: preset.institution,
     accountType: preset.accountType,
     currency:
@@ -152,6 +161,7 @@ export function QuickOnboardingCard({
   onCompleted,
   onToast,
 }: QuickOnboardingCardProps) {
+  const { lang, pick } = useI18n();
   const normalizedInitial: PrimaryCurrency =
     initialBaseCurrency.toUpperCase() === "VND" ? "VND" : "JPY";
 
@@ -166,7 +176,8 @@ export function QuickOnboardingCard({
       WALLET_PRESETS.find((p) =>
         normalizedInitial === "VND" ? p.id === "vcb" : p.id === "mufg"
       ) ?? WALLET_PRESETS[0],
-      normalizedInitial
+      normalizedInitial,
+      lang
     ),
   ]);
   const [fixedBillsRaw, setFixedBillsRaw] = useState("");
@@ -198,7 +209,6 @@ export function QuickOnboardingCard({
     setTimezone(nextTz);
     setError(null);
 
-    // Reset starter wallet preset only if the user hasn't typed any balances yet
     const hasEnteredAnyValue =
       wallets.some((w) => w.balanceRaw.trim() !== "") ||
       fixedBillsRaw.trim() !== "" ||
@@ -207,7 +217,7 @@ export function QuickOnboardingCard({
       const primaryPreset =
         WALLET_PRESETS.find((p) => (ccy === "VND" ? p.id === "vcb" : p.id === "mufg")) ??
         WALLET_PRESETS[0];
-      setWallets([makeDraftFromPreset(primaryPreset, ccy)]);
+      setWallets([makeDraftFromPreset(primaryPreset, ccy, lang)]);
     }
 
     setStep(2);
@@ -222,11 +232,9 @@ export function QuickOnboardingCard({
         return prev.filter((w) => w.id !== preset.id);
       }
       if (prev.length >= 3) {
-        // Keep up to 3 starter wallets cleanly; replace the last empty one or swap last
-        const next = [...prev.slice(0, 2), makeDraftFromPreset(preset, baseCurrency)];
-        return next;
+        return [...prev.slice(0, 2), makeDraftFromPreset(preset, baseCurrency, lang)];
       }
-      return [...prev, makeDraftFromPreset(preset, baseCurrency)];
+      return [...prev, makeDraftFromPreset(preset, baseCurrency, lang)];
     });
   };
 
@@ -256,7 +264,6 @@ export function QuickOnboardingCard({
     });
   };
 
-  // Live deterministic Safe-to-Spend preview (matches backend SafeToSpendCalculator)
   const preview = useMemo(() => {
     const daysRemaining = getDaysRemainingInMonth(timezone);
     const liquidTotal = wallets.reduce((acc, w) => {
@@ -327,9 +334,11 @@ export function QuickOnboardingCard({
       onCompleted(res, action);
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : "Could not save onboarding setup";
+        err instanceof Error
+          ? err.message
+          : pick("Không thể lưu thiết lập. Vui lòng thử lại.", "Could not save setup. Please try again.");
       setError(msg);
-      onToast(msg.toUpperCase(), "warn");
+      onToast(msg, "warn");
     } finally {
       setSubmittingAction(null);
     }
@@ -337,18 +346,25 @@ export function QuickOnboardingCard({
 
   const stepMeta: Record<StepNumber, { title: string; subtitle: string }> = {
     1: {
-      title: "Choose primary currency",
-      subtitle: "1 tap to set your Safe-to-Spend home currency & timezone.",
+      title: pick("Chọn đơn vị tiền chính của bạn", "Choose your main currency"),
+      subtitle: pick(
+        "AnFlow sẽ quy đổi hạn mức chi tiêu mỗi ngày theo đồng tiền này để bạn dễ theo dõi nhất.",
+        "AnFlow shows your daily safe-to-spend limit in this currency so everything stays easy to read."
+      ),
     },
     2: {
-      title: "Quick starting snapshot",
-      subtitle:
-        "Add 1–2 wallet balances to preview your Safe-to-Spend today. Skippable.",
+      title: pick("Số dư hiện tại & khoản cố định", "Current balance & fixed bills"),
+      subtitle: pick(
+        "Cho AnFlow biết sơ qua số tiền bạn đang có và hóa đơn cố định (tiền nhà, điện thoại) để tính giúp bạn mỗi ngày tiêu bao nhiêu là an tâm. Bạn có thể bỏ qua bước này.",
+        "Share 1–2 wallet balances and fixed bills (rent, phone) so AnFlow can calculate how much you can spend safely each day. You can skip this anytime."
+      ),
     },
     3: {
-      title: "Log your first moment in 10s",
-      subtitle:
-        "No desktop bank filters needed on Day 1. Capture right from your phone.",
+      title: pick("Thử ghi khoản chi đầu tiên trong 10 giây", "Log your first expense in 10 seconds"),
+      subtitle: pick(
+        "Không cần cài đặt phức tạp. Chọn 1 ảnh chụp lịch sử giao dịch hoặc nói nhanh ngay trên điện thoại.",
+        "No complicated setup needed. Drop one transaction history screenshot or speak a quick 3-second note."
+      ),
     },
   };
 
@@ -357,7 +373,7 @@ export function QuickOnboardingCard({
 
   return (
     <section
-      aria-label="Quick Onboarding"
+      aria-label={pick("Thiết lập nhanh", "Quick Onboarding")}
       data-testid="quick-onboarding-card"
       className="overflow-hidden rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
     >
@@ -369,15 +385,17 @@ export function QuickOnboardingCard({
         />
         <div className="relative z-10 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-[var(--accent-safe)]" />
-              <span className="micro-label">QUICK SETUP · 30S</span>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-safe)]" />
+              <span className="micro-label whitespace-nowrap tracking-[0.1em]">
+                {pick("THIẾT LẬP NHANH · 30S", "QUICK SETUP · 30S")}
+              </span>
             </div>
             <span
               data-testid="onboarding-step-indicator"
-              className="money-num text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--fg-primary)]"
+              className="money-num shrink-0 text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--fg-primary)]"
             >
-              STEP 0{step} / 03
+              {pick(`BƯỚC 0${step} / 03`, `STEP 0${step} / 03`)}
             </span>
           </div>
 
@@ -400,7 +418,7 @@ export function QuickOnboardingCard({
             <h1 className="text-lg font-semibold tracking-tight text-[var(--fg-primary)]">
               {stepMeta[step].title}
             </h1>
-            <p className="mt-0.5 text-xs leading-relaxed text-[var(--fg-secondary)]">
+            <p className="mt-1 text-xs leading-relaxed text-[var(--fg-secondary)]">
               {stepMeta[step].subtitle}
             </p>
           </div>
@@ -430,7 +448,10 @@ export function QuickOnboardingCard({
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[var(--fg-primary)]">
-                      JPY ¥ <span className="font-normal text-[var(--fg-secondary)]">(Japan)</span>
+                      JPY ¥{" "}
+                      <span className="font-normal text-[var(--fg-secondary)]">
+                        {pick("(Nhật Bản)", "(Japan)")}
+                      </span>
                     </p>
                     <p className="mt-0.5 truncate font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--fg-muted)]">
                       MUFG · PAYPAY · PASMO
@@ -457,10 +478,13 @@ export function QuickOnboardingCard({
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[var(--fg-primary)]">
-                      VND ₫ <span className="font-normal text-[var(--fg-secondary)]">(Vietnam)</span>
+                      VND ₫{" "}
+                      <span className="font-normal text-[var(--fg-secondary)]">
+                        {pick("(Việt Nam)", "(Vietnam)")}
+                      </span>
                     </p>
                     <p className="mt-0.5 truncate font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--fg-muted)]">
-                      VCB · MOMO · CASH
+                      {pick("VCB · MOMO · TIỀN MẶT", "VCB · MOMO · CASH")}
                     </p>
                   </div>
                 </div>
@@ -471,9 +495,10 @@ export function QuickOnboardingCard({
             <div className="flex items-start gap-2.5 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2.5">
               <ArrowLeftRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-safe)]" />
               <p className="text-xs leading-relaxed text-[var(--fg-secondary)]">
-                Multi-currency{" "}
-                <span className="font-mono text-[var(--fg-primary)]">JPY + VND</span>{" "}
-                works automatically either way — switch base currency anytime from the top bar.
+                {pick(
+                  "Bạn vẫn ghi chi tiêu song song cả Yên (¥) và VND (₫) tự động — và có thể đổi đơn vị tiền hiển thị bất cứ lúc nào ở thanh trên cùng.",
+                  "Multi-currency JPY (¥) + VND (₫) works automatically either way — switch your display currency anytime from the top bar."
+                )}
               </p>
             </div>
           </div>
@@ -485,9 +510,11 @@ export function QuickOnboardingCard({
             {/* Preset Starter Wallet Chips */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="micro-label">STARTER WALLETS (1–3)</span>
-                <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--fg-muted)]">
-                  TAP TO ADD / REMOVE
+                <span className="micro-label">
+                  {pick("CHỌN 1–3 VÍ ĐANG DÙNG", "STARTER WALLETS (1–3)")}
+                </span>
+                <span className="text-[11px] text-[var(--fg-muted)]">
+                  {pick("Chạm để thêm / bớt", "Tap to add / remove")}
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -500,7 +527,7 @@ export function QuickOnboardingCard({
                       onClick={() => handleTogglePreset(preset)}
                       data-testid={`preset-chip-${preset.id}`}
                       className={cn(
-                        "inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 font-mono text-xs font-medium transition-colors",
+                        "inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors",
                         isActive
                           ? "border-[var(--fg-primary)] bg-[var(--fg-primary)] text-[var(--bg-canvas)]"
                           : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
@@ -511,7 +538,7 @@ export function QuickOnboardingCard({
                       ) : (
                         <Plus className="h-3.5 w-3.5" />
                       )}
-                      {preset.label}
+                      {lang === "vi" ? preset.labelVi : preset.labelEn}
                     </button>
                   );
                 })}
@@ -529,21 +556,24 @@ export function QuickOnboardingCard({
                     <p className="truncate text-xs font-semibold text-[var(--fg-primary)]">
                       {w.name}
                     </p>
-                    <p className="font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--fg-muted)]">
-                      {w.accountType.replace("_", " ")}
+                    <p className="text-[10px] text-[var(--fg-muted)]">
+                      {localizeAccountType(w.accountType, lang)}
                     </p>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => handleWalletCurrencyToggle(w.id)}
-                    aria-label={`Toggle currency for ${w.name}`}
+                    aria-label={pick(
+                      `Đổi tiền tệ cho ${w.name}`,
+                      `Toggle currency for ${w.name}`
+                    )}
                     className="ml-auto flex min-h-[44px] shrink-0 items-center rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] font-medium text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
                   >
                     {w.currency}
                   </button>
 
-                  <div className="w-[130px] shrink-0 sm:w-[164px]">
+                  <div className="w-[126px] shrink-0 sm:w-[164px]">
                     <Input
                       inputMode="numeric"
                       value={w.balanceRaw}
@@ -551,7 +581,10 @@ export function QuickOnboardingCard({
                         handleWalletBalanceChange(w.id, e.target.value)
                       }
                       data-testid={`wallet-balance-${w.id}`}
-                      aria-label={`${w.name} opening balance`}
+                      aria-label={pick(
+                        `Số dư hiện tại của ${w.name}`,
+                        `${w.name} opening balance`
+                      )}
                       placeholder={w.currency === "VND" ? "15,000,000" : "200,000"}
                       className="font-mono text-right text-sm tabular-nums"
                     />
@@ -561,7 +594,7 @@ export function QuickOnboardingCard({
                     <button
                       type="button"
                       onClick={() => handleRemoveWallet(w.id)}
-                      aria-label={`Remove ${w.name}`}
+                      aria-label={pick(`Xóa ${w.name}`, `Remove ${w.name}`)}
                       className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full text-[var(--fg-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--fg-primary)]"
                     >
                       <X className="h-4 w-4" />
@@ -576,9 +609,9 @@ export function QuickOnboardingCard({
               <div className="min-w-0 space-y-1.5">
                 <label
                   htmlFor="onboarding-fixed-bills"
-                  className="micro-label block truncate"
+                  className="block truncate text-[11px] font-medium text-[var(--fg-secondary)]"
                 >
-                  FIXED BILLS / MO
+                  {pick("Hóa đơn cố định / tháng", "Fixed bills / mo")}
                 </label>
                 <Input
                   id="onboarding-fixed-bills"
@@ -597,9 +630,9 @@ export function QuickOnboardingCard({
               <div className="min-w-0 space-y-1.5">
                 <label
                   htmlFor="onboarding-savings-target"
-                  className="micro-label block truncate"
+                  className="block truncate text-[11px] font-medium text-[var(--fg-secondary)]"
                 >
-                  SAVINGS / MO
+                  {pick("Tiết kiệm mong muốn / tháng", "Savings goal / mo")}
                 </label>
                 <Input
                   id="onboarding-savings-target"
@@ -616,7 +649,7 @@ export function QuickOnboardingCard({
               </div>
             </div>
 
-            {/* Live Preview of First `SAFE TO SPEND · TODAY` Number */}
+            {/* Live Preview of First `HÔM NAY CÓ THỂ TIÊU` Number */}
             <div
               data-testid="onboarding-sts-preview-card"
               className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-3.5 space-y-2"
@@ -633,13 +666,19 @@ export function QuickOnboardingCard({
                           : "bg-[var(--border-strong)]"
                     )}
                   />
-                  <span className="micro-label">SAFE TO SPEND · TODAY</span>
+                  <span className="micro-label">
+                    {pick("HÔM NAY CÓ THỂ TIÊU", "SAFE TO SPEND TODAY")}
+                  </span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   {preview.isTight && (
-                    <Badge variant="warn">TIGHT · ADJUST PLAN</Badge>
+                    <Badge variant="warn">
+                      {pick("Hơi sát · Điều chỉnh nhé", "Tight · Adjust plan")}
+                    </Badge>
                   )}
-                  <Badge variant="outline">{preview.daysRemaining}D LEFT</Badge>
+                  <Badge variant="outline">
+                    {pick(`Còn ${preview.daysRemaining} ngày`, `${preview.daysRemaining}d left`)}
+                  </Badge>
                 </div>
               </div>
 
@@ -655,37 +694,40 @@ export function QuickOnboardingCard({
                 >
                   {formatMoney(preview.safeDaily, baseCurrency)}
                 </p>
-                <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--fg-muted)]">
-                  / DAY PREVIEW
+                <span className="text-xs text-[var(--fg-muted)]">
+                  {pick("/ ngày (dự kiến)", "/ day preview")}
                 </span>
               </div>
 
-              <p className="font-mono text-[10px] leading-relaxed text-[var(--fg-muted)]">
+              <p className="text-[11px] leading-relaxed text-[var(--fg-muted)]">
                 {preview.hasLiquid ? (
                   <>
                     <span className="money-num text-[var(--fg-secondary)]">
-                      LIQUID{" "}
+                      {pick("Đang có", "Available")}{" "}
                       {formatMoney(preview.liquidTotal, baseCurrency, {
                         compact: true,
                       })}
                     </span>
                     {" − "}
                     <span className="money-num">
-                      BILLS{" "}
+                      {pick("Hóa đơn", "Bills")}{" "}
                       {formatMoney(preview.bills, baseCurrency, {
                         compact: true,
                       })}
                     </span>
                     {" − "}
                     <span className="money-num">
-                      SAVINGS{" "}
+                      {pick("Tiết kiệm", "Savings")}{" "}
                       {formatMoney(preview.savings, baseCurrency, {
                         compact: true,
                       })}
                     </span>
                   </>
                 ) : (
-                  "Type any wallet balance above to preview your daily headroom — or skip this step."
+                  pick(
+                    "Nhập thử số dư ở trên để xem ngay hạn mức tiêu mỗi ngày — hoặc nhấn Bỏ qua.",
+                    "Type any wallet balance above to preview your daily limit — or skip this step."
+                  )
                 )}
               </p>
             </div>
@@ -697,10 +739,10 @@ export function QuickOnboardingCard({
                 variant="ghost"
                 size="sm"
                 onClick={() => setStep(1)}
-                className="px-2.5 font-mono text-[11px] uppercase tracking-[0.1em]"
+                className="px-2.5 text-xs font-medium"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                Back
+                {pick("Quay lại", "Back")}
               </Button>
               <div className="flex items-center gap-2">
                 <Button
@@ -712,9 +754,9 @@ export function QuickOnboardingCard({
                     setSkippedStep2(true);
                     setStep(3);
                   }}
-                  className="font-mono text-[11px] uppercase tracking-[0.1em]"
+                  className="text-xs font-medium"
                 >
-                  Skip
+                  {pick("Bỏ qua", "Skip")}
                 </Button>
                 <Button
                   type="button"
@@ -724,9 +766,9 @@ export function QuickOnboardingCard({
                     setSkippedStep2(false);
                     setStep(3);
                   }}
-                  className="font-mono text-[11px] uppercase tracking-[0.1em]"
+                  className="text-xs font-semibold"
                 >
-                  Continue
+                  {pick("Tiếp tục", "Continue")}
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Button>
               </div>
@@ -737,18 +779,20 @@ export function QuickOnboardingCard({
         {/* STEP 3 — FIRST "AHA!" CAPTURE (10S MOBILE ACTION) */}
         {step === 3 && (
           <div className="space-y-3.5" data-testid="onboarding-step-3">
-            {/* Compact snapshot confirmation badge if Step 2 was populated */}
             {!skippedStep2 && preview.hasLiquid && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2.5">
                 <div className="flex items-center gap-2">
                   <span className="h-2 w-2 rounded-full bg-[var(--accent-safe)]" />
-                  <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[var(--fg-secondary)]">
-                    SNAPSHOT READY · {preview.activeWalletsCount}{" "}
-                    {preview.activeWalletsCount === 1 ? "WALLET" : "WALLETS"}
+                  <span className="text-xs font-medium text-[var(--fg-secondary)]">
+                    {pick(
+                      `Đã sẵn sàng · ${preview.activeWalletsCount} ví`,
+                      `Ready · ${preview.activeWalletsCount} ${preview.activeWalletsCount === 1 ? "wallet" : "wallets"}`
+                    )}
                   </span>
                 </div>
                 <span className="money-num text-xs font-semibold text-[var(--fg-primary)]">
-                  {formatMoney(preview.safeDaily, baseCurrency)} / DAY
+                  {formatMoney(preview.safeDaily, baseCurrency)}{" "}
+                  {pick("/ ngày", "/ day")}
                 </span>
               </div>
             )}
@@ -768,11 +812,17 @@ export function QuickOnboardingCard({
                 <div className="min-w-0">
                   <p className="text-sm font-semibold leading-snug">
                     {submittingAction === "screenshot"
-                      ? "Saving & opening capture..."
-                      : "Drop 1 PayPay / VCB History Screenshot"}
+                      ? pick("Đang lưu & mở tải ảnh...", "Saving & opening capture...")
+                      : pick(
+                          "Chọn 1 ảnh lịch sử PayPay / VCB",
+                          "Drop 1 PayPay / VCB History Screenshot"
+                        )}
                   </p>
-                  <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.1em] opacity-75">
-                    BATCH PARSE 8–15 ROWS IN ONE IMAGE
+                  <p className="mt-0.5 text-[11px] opacity-80">
+                    {pick(
+                      "Tự động đọc 8–15 giao dịch chỉ từ 1 tấm ảnh",
+                      "Reads 8–15 rows automatically from 1 image"
+                    )}
                   </p>
                 </div>
               </div>
@@ -794,11 +844,14 @@ export function QuickOnboardingCard({
                 <div className="min-w-0">
                   <p className="text-sm font-semibold leading-snug">
                     {submittingAction === "voice"
-                      ? "Saving & opening recorder..."
-                      : "Hold to Talk (3s Voice)"}
+                      ? pick("Đang lưu & mở thu âm...", "Saving & opening recorder...")
+                      : pick("Giữ để nói (3 giây)", "Hold to Talk (3s Voice)")}
                   </p>
-                  <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
-                    VN · JP · EN MIXED · AUTO FX SPLIT
+                  <p className="mt-0.5 text-[11px] text-[var(--fg-muted)]">
+                    {pick(
+                      "Nói tiếng Việt, Nhật hay Anh đều hiểu ngay",
+                      "Speak Vietnamese, Japanese, or English naturally"
+                    )}
                   </p>
                 </div>
               </div>
@@ -809,7 +862,7 @@ export function QuickOnboardingCard({
             </button>
 
             {error && (
-              <p className="rounded-[12px] border border-[var(--accent-warn)]/40 bg-[var(--accent-warn-soft)] px-3.5 py-2.5 font-mono text-xs text-[var(--accent-warn)]">
+              <p className="rounded-[12px] border border-[var(--accent-warn)]/40 bg-[var(--accent-warn-soft)] px-3.5 py-2.5 text-xs text-[var(--accent-warn)]">
                 {error}
               </p>
             )}
@@ -822,19 +875,21 @@ export function QuickOnboardingCard({
                 size="sm"
                 disabled={submittingAction !== null}
                 onClick={() => setStep(2)}
-                className="px-2.5 font-mono text-[11px] uppercase tracking-[0.1em]"
+                className="px-2.5 text-xs font-medium"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                Back
+                {pick("Quay lại", "Back")}
               </Button>
               <button
                 type="button"
                 disabled={submittingAction !== null}
                 onClick={() => void handleFinish("skip")}
                 data-testid="onboarding-skip-step3"
-                className="inline-flex min-h-[44px] items-center px-3 font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--fg-muted)] transition-colors hover:text-[var(--fg-primary)] disabled:opacity-50"
+                className="inline-flex min-h-[44px] items-center px-3 text-xs font-medium text-[var(--fg-muted)] transition-colors hover:text-[var(--fg-primary)] disabled:opacity-50"
               >
-                {submittingAction === "skip" ? "SAVING..." : "Skip for now"}
+                {submittingAction === "skip"
+                  ? pick("Đang lưu...", "Saving...")
+                  : pick("Để sau, vào trang chính", "Skip for now")}
               </button>
             </div>
           </div>

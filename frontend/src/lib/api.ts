@@ -258,6 +258,7 @@ export function confirmHitlItem(
     category_slug?: string;
     category_id?: string;
     tx_type?: TxType;
+    merchant_normalized?: string;
     create_rule?: boolean;
   }
 ): Promise<HITLFeedbackResult> {
@@ -354,7 +355,8 @@ export function reportParseError(
 export async function streamAgentChat(
   token: string,
   question: string,
-  onEvent: (event: AgentStreamEvent) => void
+  onEvent: (event: AgentStreamEvent) => void,
+  locale?: "vi" | "en" | "ja"
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/api/v1/agent/chat/stream`, {
     method: "POST",
@@ -363,7 +365,7 @@ export async function streamAgentChat(
       "Content-Type": "application/json",
       Accept: "text/event-stream",
     },
-    body: JSON.stringify({ question }),
+    body: JSON.stringify(locale ? { question, locale } : { question }),
   });
 
   if (!res.ok) {

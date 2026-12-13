@@ -1,9 +1,9 @@
 # AnFlow 3-Layer Evaluation Report (`OFFLINE` — PASS)
 
-- **Timestamp (UTC):** `2026-12-13 06:58:38 UTC`
+- **Timestamp (UTC):** `2026-12-13 08:10:29 UTC`
 - **Mode:** `offline` | **Tier 1 Model:** `mock/gemini/gemini-2.5-flash` | **Tier 2 Model:** `mock/gemini/gemini-2.5-pro`
 - **Private Holdout Included:** `False` | **Langfuse Enabled:** `False`
-- **Wall Runtime:** `2.82s`
+- **Wall Runtime:** `2.89s`
 
 ## Regression Gate Summary (`docs/ARCHITECTURE.md` Section 7)
 
@@ -12,7 +12,7 @@
 | Email Extraction Field F1 | `>= 96.0%` | `100.00%` | **PASS** |
 | Multimodal Extraction Field F1 | `>= 92.0%` | `98.88%` | **PASS** |
 | Steady-State Template Hit Rate | `>= 80.0%` | `83.44%` | **PASS** |
-| Tier 1 Template P95 Latency | `< 50.0 ms` | `6.94 ms` | **PASS** |
+| Tier 1 Template P95 Latency | `< 50.0 ms` | `7.30 ms` | **PASS** |
 | Template Drift Self-Healing Recovery (HTML + text/plain) | `>= 95.0%` | `100.00%` | **PASS** |
 | Entity Resolution Precision | `>= 98.0%` | `100.00%` | **PASS** |
 | Entity Resolution False-Merge Rate | `< 1.0%` | `0.00%` | **PASS** |
@@ -35,8 +35,8 @@
 | Shift-JIS (`cp932`) & UTF-8-SIG CSV Statement Field F1 | `100.00%` |
 | OTP Dropper & Gmail/Proton Verify Accuracy | `100.00%` (`7/7`) |
 | Steady-State Template Hit Rate | `83.44%` (`131/157`) |
-| Tier 1 Template Latency (P50 / P95) | `6.05 ms` / `6.94 ms` |
-| Tier 2 LLM Latency (P50 / P95) | `7.52 ms` / `13.28 ms` |
+| Tier 1 Template Latency (P50 / P95) | `6.24 ms` / `7.30 ms` |
+| Tier 2 LLM Latency (P50 / P95) | `7.64 ms` / `9.72 ms` |
 | Cost per 1,000 Transactions / Est. Monthly Cost per User (60 tx/mo) | `$0.0199` / `$0.0012` |
 
 ## Layer 2: Targeted Synthetic & Adversarial Suites

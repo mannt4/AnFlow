@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Drawer as DrawerPrimitive } from "vaul";
+import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const Drawer = ({
@@ -35,8 +36,9 @@ const DrawerContent = React.forwardRef<
   React.ElementRef<typeof DrawerPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DrawerPrimitive.Content> & {
     dotMatrix?: boolean;
+    showCloseButton?: boolean;
   }
->(({ className, children, dotMatrix = false, ...props }, ref) => (
+>(({ className, children, dotMatrix = false, showCloseButton = true, ...props }, ref) => (
   <DrawerPortal>
     <DrawerOverlay />
     <DrawerPrimitive.Content
@@ -53,9 +55,20 @@ const DrawerContent = React.forwardRef<
           className="pointer-events-none absolute inset-0 rounded-t-[24px] bg-dot-matrix opacity-[0.06] dark:opacity-[0.09]"
         />
       )}
-      {/* Tactile Nothing drag handle */}
-      <div className="relative z-10 mx-auto mt-3 mb-1.5 h-1 w-10 shrink-0 rounded-full bg-[var(--border-strong)]" />
-      <div className="relative z-10 flex-1 overflow-y-auto px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-2">
+      {/* Tactile Nothing drag handle + clear >= 44px Close button (non-overlapping top bar) */}
+      <div className="relative z-20 flex min-h-[44px] shrink-0 items-center justify-center px-4 pt-1">
+        <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+        {showCloseButton && (
+          <DrawerPrimitive.Close
+            aria-label="Close"
+            data-testid="drawer-close-btn"
+            className="absolute top-1 right-2 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--fg-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--fg-primary)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fg-primary)]"
+          >
+            <X className="h-4 w-4" />
+          </DrawerPrimitive.Close>
+        )}
+      </div>
+      <div className="relative z-10 flex-1 overflow-y-auto px-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] pt-1">
         {children}
       </div>
     </DrawerPrimitive.Content>

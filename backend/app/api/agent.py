@@ -6,6 +6,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -23,6 +24,7 @@ router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
 class AgentChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     as_of_date: date | None = None
+    locale: Literal["vi", "en", "ja"] | None = None
 
 
 def get_financial_agent(
@@ -45,6 +47,7 @@ async def agent_chat(
             user_id=user_id,
             question=payload.question,
             as_of_date=payload.as_of_date,
+            locale=payload.locale,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -63,6 +66,7 @@ async def agent_chat_stream(
             user_id=user_id,
             question=payload.question,
             as_of_date=payload.as_of_date,
+            locale=payload.locale,
         ):
             event_type = evt.get("event", "message")
             yield f"event: {event_type}\ndata: {json.dumps(evt, ensure_ascii=False)}\n\n"

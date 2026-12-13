@@ -24,9 +24,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AnFlow — Calm Multi-Currency AI Finance",
+  title: "AnFlow — Quản lý chi tiêu Nhật – Việt nhẹ nhàng",
   description:
-    "Privacy-first, zero-touch multi-currency personal finance agent built for Tokyo (JPY) & Saigon (VND).",
+    "Quản lý chi tiêu song song Yên (¥) và VND (₫) không áp lực. Ghi nhanh bằng ảnh chụp, giọng nói và trợ lý AI cá nhân.",
   manifest: "/manifest.json",
   icons: {
     icon: [
@@ -60,7 +60,7 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
+      lang="vi"
       suppressHydrationWarning
       className={`${plusJakarta.variable} ${notoSansJp.variable} ${jetbrainsMono.variable}`}
     >
