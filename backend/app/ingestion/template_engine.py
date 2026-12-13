@@ -46,12 +46,25 @@ _JP_DATE_RE = re.compile(
 )
 
 
+EMAIL_DATE_SENTINEL = "__EMAIL_DATE__"
+
+
+def normalize_plain_text_lines(raw_text: str) -> str:
+    """Normalize horizontal whitespace while preserving line breaks for text/plain regex specs."""
+    normalized_lines = [
+        re.sub(r"[ \t\u3000]+", " ", line).strip()
+        for line in (raw_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    ]
+    return "\n".join(normalized_lines).strip()
+
+
 def execute_template(
     spec: TemplateSpec,
     *,
     subject: str,
     body_html: str | None,
     body_text: str = "",
+    received_at: datetime | None = None,
 ) -> ExtractedTransactionBatch:
     """Execute a declarative `TemplateSpec` strictly without `eval`/`exec`."""
     if not re.search(spec.subject_regex, subject or "", flags=re.IGNORECASE):
@@ -105,6 +118,7 @@ def execute_template(
             raw_values=raw_values,
             spec=spec,
             context_text=container_text,
+            received_at=received_at,
         )
         extracted_items.append(item)
 
@@ -154,7 +168,8 @@ def _extract_field_value(
 ) -> str | None:
     raw_text: str | None = None
 
-    if field_spec.css or field_spec.xpath:
+    uses_dom_selector = bool(field_spec.css or field_spec.xpath)
+    if uses_dom_selector:
         if root is None:
             if field_spec.default is not None:
                 return field_spec.default
@@ -181,6 +196,9 @@ def _extract_field_value(
             raw_text = node.attrib.get(field_spec.attribute)
         else:
             raw_text = node.text_content()
+    elif field_spec.regex is None and field_spec.default is not None:
+        # Pure default-value field (e.g. `__EMAIL_DATE__` for MUFG Debit emails without body date)
+        return field_spec.default
     else:
         raw_text = fallback_text
 
@@ -194,10 +212,15 @@ def _extract_field_value(
             )
         return None
 
-    normalized = re.sub(r"\s+", " ", raw_text).strip()
+    # Preserve line boundaries for plain-text regex specs; collapse whitespace for HTML DOM nodes.
+    if uses_dom_selector:
+        normalized = re.sub(r"\s+", " ", raw_text).strip()
+    else:
+        normalized = normalize_plain_text_lines(raw_text)
 
     if field_spec.regex:
-        match = re.search(field_spec.regex, normalized, flags=re.IGNORECASE)
+        regex_flags = re.IGNORECASE if uses_dom_selector else (re.IGNORECASE | re.MULTILINE)
+        match = re.search(field_spec.regex, normalized, flags=regex_flags)
         if not match:
             if field_spec.default is not None:
                 return field_spec.default
@@ -210,11 +233,11 @@ def _extract_field_value(
             return None
         groupdict = match.groupdict()
         if "value" in groupdict and groupdict["value"] is not None:
-            normalized = groupdict["value"].strip()
+            normalized = re.sub(r"\s+", " ", groupdict["value"]).strip()
         elif match.groups():
-            normalized = (match.group(1) or "").strip()
+            normalized = re.sub(r"\s+", " ", (match.group(1) or "")).strip()
         else:
-            normalized = match.group(0).strip()
+            normalized = re.sub(r"\s+", " ", match.group(0)).strip()
 
     if not normalized:
         if field_spec.default is not None:
@@ -281,8 +304,22 @@ def _normalize_currency(
     )
 
 
-def _normalize_datetime(raw_date: str, spec: TemplateSpec) -> datetime:
+def _normalize_datetime(
+    raw_date: str,
+    spec: TemplateSpec,
+    *,
+    received_at: datetime | None = None,
+) -> datetime:
     cleaned = re.sub(r"\s+", " ", raw_date).strip()
+    if cleaned == EMAIL_DATE_SENTINEL:
+        if received_at is not None:
+            return (
+                received_at.replace(tzinfo=UTC)
+                if received_at.tzinfo is None
+                else received_at.astimezone(UTC)
+            )
+        return datetime.now(UTC)
+
     tz = ZoneInfo(spec.timezone_hint)
 
     # Handle Japanese kanji date format (e.g. 2026年3月15日 14:30)
@@ -338,6 +375,7 @@ def _build_transaction_item(
     raw_values: dict[str, str],
     spec: TemplateSpec,
     context_text: str,
+    received_at: datetime | None = None,
 ) -> ExtractedTransactionItem:
     raw_amount = raw_values.get("amount", "")
     raw_merchant = raw_values.get("merchant", "")
@@ -346,7 +384,7 @@ def _build_transaction_item(
 
     currency = _normalize_currency(raw_currency, raw_amount, spec, context_text)
     amount = _normalize_amount(raw_amount, spec, currency)
-    occurred_at = _normalize_datetime(raw_date, spec)
+    occurred_at = _normalize_datetime(raw_date, spec, received_at=received_at)
     tx_type = _normalize_tx_type(raw_values.get("tx_type"), spec.tx_type_default)
 
     try:

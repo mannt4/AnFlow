@@ -1,0 +1,14 @@
+{
+  "fixture_id": "mufg_transfer_01",
+  "split": "public_ci",
+  "eml_file": "mufg_transfer_01.eml",
+  "sender": "mail@direct-11.bk.mufg.jp",
+  "sender_domain": "direct-11.bk.mufg.jp",
+  "subject": "（三菱ＵＦＪ銀行）振込受付のお知らせ",
+  "received_at": "2026-10-09T14:41:06+09:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "no_transactions",
+  "expected_transactions": [],
+  "pii_assertion_passed": true
+}

@@ -1,0 +1,22 @@
+{
+  "fixture_id": "rakuten_card_04",
+  "split": "public_ci",
+  "eml_file": "rakuten_card_04.eml",
+  "sender": "mail@mail.rakuten-card.co.jp",
+  "sender_domain": "mail.rakuten-card.co.jp",
+  "subject": "【楽天カード】カード利用のお知らせ",
+  "received_at": "2026-09-18T16:00:00+09:00",
+  "content_type": "multipart/alternative",
+  "has_html": true,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "15800",
+      "currency": "JPY",
+      "merchant": "BIC CAMERA SHIBUYA",
+      "occurred_date": "2026-09-18"
+    }
+  ],
+  "pii_assertion_passed": true
+}

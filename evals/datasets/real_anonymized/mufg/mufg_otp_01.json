@@ -1,0 +1,14 @@
+{
+  "fixture_id": "mufg_otp_01",
+  "split": "public_ci",
+  "eml_file": "mufg_otp_01.eml",
+  "sender": "mail@debit.bk.mufg.jp",
+  "sender_domain": "debit.bk.mufg.jp",
+  "subject": "認証コード発行のご連絡（三菱ＵＦＪ‐ＶＩＳＡデビット）",
+  "received_at": "2026-09-27T19:09:52+09:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "dropped_otp",
+  "expected_transactions": [],
+  "pii_assertion_passed": true
+}

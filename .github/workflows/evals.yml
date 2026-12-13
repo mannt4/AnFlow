@@ -1,0 +1,111 @@
+name: AI Evaluation Harness
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Evaluation mode (offline = $0 deterministic CI gate; live = real Gemini API)"
+        required: true
+        default: "offline"
+        type: choice
+        options:
+          - offline
+          - live
+      live_rpm:
+        description: "Requests per minute pacing in live mode (free-tier safe default: 8)"
+        required: false
+        default: "8"
+        type: string
+      live_subset:
+        description: "Optional per-suite cap in live mode (0 = full suite)"
+        required: false
+        default: "0"
+        type: string
+      enable_judge:
+        description: "Run optional LLM-as-a-Judge rubric in live mode"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evals:
+    name: 3-Layer Eval Regression Gate (${{ inputs.mode || 'offline' }})
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: anflow
+          POSTGRES_PASSWORD: anflow_dev_password
+          POSTGRES_DB: anflow
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U anflow -d anflow"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    env:
+      APP_ENV: test
+      DATABASE_ADMIN_URL: postgresql+asyncpg://anflow:anflow_dev_password@127.0.0.1:5433/anflow
+      DATABASE_APP_URL: postgresql+asyncpg://anflow_app:anflow_app_dev@127.0.0.1:5433/anflow
+      DATABASE_READONLY_URL: postgresql+asyncpg://readonly_agent:readonly_agent_dev@127.0.0.1:5433/anflow
+      WEBHOOK_HMAC_SECRET: ci-hmac-secret-anflow-32chars-minimum
+      JWT_SECRET_KEY: ci-jwt-secret-anflow-32chars-minimum
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      LANGFUSE_HOST: ${{ secrets.LANGFUSE_HOST || 'https://cloud.langfuse.com' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv & Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen
+
+      - name: Apply Alembic migrations
+        working-directory: backend
+        run: uv run alembic upgrade head
+
+      - name: Run AnFlow 3-Layer Evaluation Harness
+        run: |
+          MODE="${{ inputs.mode || 'offline' }}"
+          EXTRA_ARGS=""
+          if [ "$MODE" = "live" ]; then
+            EXTRA_ARGS="--live-rpm ${{ inputs.live_rpm || '8' }} --live-subset ${{ inputs.live_subset || '0' }}"
+            if [ "${{ inputs.enable_judge }}" = "true" ]; then
+              EXTRA_ARGS="$EXTRA_ARGS --enable-judge"
+            fi
+          fi
+          backend/.venv/bin/python -m evals.run_evals \
+            --mode "$MODE" \
+            --report-path evals/reports/latest.md \
+            $EXTRA_ARGS
+
+      - name: Publish benchmark summary to GitHub Step Summary
+        if: always() && hashFiles('evals/reports/latest.md') != ''
+        run: cat evals/reports/latest.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload evals/reports/latest.md artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: anflow-eval-report-${{ inputs.mode || 'offline' }}
+          path: evals/reports/latest.md
+          if-no-files-found: error

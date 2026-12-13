@@ -15,11 +15,17 @@ from app.privacy.models import GmailVerificationInfo
 GMAIL_FORWARDING_SENDERS: frozenset[str] = frozenset(
     {
         "forwarding-noreply@google.com",
+        "no-reply@notify.proton.me",
+        "notify@proton.me",
+        "no-reply@proton.me",
     }
 )
 
 _VERIFY_URL_RE = re.compile(
-    r"https://(?:mail-settings|isolated\.mail|mail)\.google\.com/mail/vf-[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+",
+    r"https://(?:"
+    r"(?:mail-settings|isolated\.mail|mail)\.google\.com/mail/vf-[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+"
+    r"|(?:account|mail)\.proton\.me/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*forward[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*"
+    r")",
     re.IGNORECASE,
 )
 
@@ -40,6 +46,8 @@ _FORWARDING_TARGET_RE = re.compile(
 
 _FORWARDING_SUBJECT_RE = re.compile(
     r"(?:gmail\s+forwarding\s+confirmation|"
+    r"proton\s+mail\s+forwarding|"
+    r"confirm\s+(?:your\s+)?email\s+forwarding|"
     r"xác\s+nhận\s+chuyển\s+tiếp\s+gmail|"
     r"gmail\s*転送の確認|"
     r"forwarding\s+confirmation)",
@@ -88,11 +96,11 @@ def detect_gmail_forwarding_verification(
     ):
         return None
 
-    # Find forwarding target email if present (excluding google.com addresses)
+    # Find forwarding target email if present (excluding provider sender domains)
     forwarding_target: str | None = None
     for target_match in _FORWARDING_TARGET_RE.finditer(combined):
         candidate = target_match.group(1).lower()
-        if not candidate.endswith("@google.com"):
+        if not candidate.endswith(("@google.com", "@proton.me", "@notify.proton.me")):
             forwarding_target = candidate
             break
 

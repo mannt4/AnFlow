@@ -1,0 +1,27 @@
+Content-Type: multipart/alternative;
+ boundary="===============4073990604983864156=="
+MIME-Version: 1.0
+From: =?utf-8?q?Grab?= <no-reply@grab.com>
+To: test.user@example.invalid
+Subject: =?utf-8?q?Your_Grab_E-Receipt?=
+Date: Thu, 17 Sep 2026 19:10:00 +0700
+Message-ID: <grab_vn_01@grab.com>
+
+--===============4073990604983864156==
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+SGkgTkdVWUVOIFZBTiBURVNULApEYXRlOiAyMDI2LTA5LTE3IDE5OjEwCk1lcmNoYW50OiBHUkFC
+Q0FSIFRBTiBTT04gTkhBVApUb3RhbDogMTQ1LDAwMCBWTkQK
+
+--===============4073990604983864156==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PGRpdiBjbGFzcz0nZ3JhYi1yY3B0Jz48cCBjbGFzcz0nZy1kdCc+MjAyNi0w
+OS0xNyAxOToxMDwvcD48cCBjbGFzcz0nZy1tJz5HUkFCQ0FSIFRBTiBTT04gTkhBVDwvcD48cCBj
+bGFzcz0nZy1hJz4xNDUsMDAwIFZORDwvcD48L2Rpdj48L2JvZHk+PC9odG1sPg==
+
+--===============4073990604983864156==--

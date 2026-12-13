@@ -1,0 +1,22 @@
+{
+  "fixture_id": "wise_remit_01",
+  "split": "public_ci",
+  "eml_file": "wise_remit_01.eml",
+  "sender": "noreply@wise.com",
+  "sender_domain": "wise.com",
+  "subject": "Your JPY to VND transfer is on its way",
+  "received_at": "2026-09-27T15:00:00+09:00",
+  "content_type": "multipart/alternative",
+  "has_html": true,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "50000",
+      "currency": "JPY",
+      "merchant": "WISE TRANSFER TOKYO TO SAIGON",
+      "occurred_date": "2026-09-27"
+    }
+  ],
+  "pii_assertion_passed": true
+}

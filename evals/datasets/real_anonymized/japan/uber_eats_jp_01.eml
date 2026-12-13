@@ -1,0 +1,28 @@
+Content-Type: multipart/alternative;
+ boundary="===============3843421282685220077=="
+MIME-Version: 1.0
+From: =?utf-8?q?Uber_Eats?= <noreply@uber.com>
+To: test.user@example.invalid
+Subject: =?utf-8?b?VWJlciBFYXRzIOOBruOBlOazqOaWh+mgmOWPjuabuA==?=
+Date: Mon, 28 Sep 2026 19:45:00 +0900
+Message-ID: <uber_eats_jp_01@uber.com>
+
+--===============3843421282685220077==
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+VEFSTyBZQU1BREHmp5gK5Yip55So5pel5pmCOiAyMDI2LzA5LzI4IDE5OjQ1CuOBlOWIqeeUqOWF
+iDogVUJFUiBFQVRTIEFGVVJJIFJBTUVOCuOBlOWIqeeUqOmHkemhjTogwqUyLDE4MAo=
+
+--===============3843421282685220077==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PGRpdiBjbGFzcz0ndWJlci1yZWNlaXB0Jz48c3BhbiBjbGFzcz0ndS1kdCc+
+MjAyNi8wOS8yOCAxOTo0NTwvc3Bhbj48c3BhbiBjbGFzcz0ndS1tJz5VQkVSIEVBVFMgQUZVUkkg
+UkFNRU48L3NwYW4+PHNwYW4gY2xhc3M9J3UtYSc+wqUyLDE4MDwvc3Bhbj48L2Rpdj48L2JvZHk+
+PC9odG1sPg==
+
+--===============3843421282685220077==--

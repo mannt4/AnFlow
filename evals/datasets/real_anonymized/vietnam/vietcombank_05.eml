@@ -1,0 +1,33 @@
+Content-Type: multipart/alternative;
+ boundary="===============8933276662981073710=="
+MIME-Version: 1.0
+From: =?utf-8?q?Vietcombank?= <VCBDigibank@vietcombank.com.vn>
+To: test.user@example.invalid
+Subject: 
+ =?utf-8?b?VmlldGNvbWJhbmsgLSBUaMO0bmcgYsOhbyBiaeG6v24gxJHhu5luZyBz4buRIGQ=?=
+ =?utf-8?b?xrA=?=
+Date: Mon, 14 Sep 2026 16:10:00 +0700
+Message-ID: <vietcombank_05@vietcombank.com.vn>
+
+--===============8933276662981073710==
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+S8OtbmggZ+G7rWkgTkdVWUVOIFZBTiBURVNULApOZ8OgeSBnaWFvIGThu4tjaDogMTQvMDkvMjAy
+NiAxNjoxMApT4buRIHTDoGkga2hv4bqjbjogMDAwMDEyMzQ1NgpT4buRIHRp4buBbjogLTUuMDAw
+LjAwMCBWTsSQCk7hu5lpIGR1bmc6IEdVSSBNRSBPIFNBSSBHT04K
+
+--===============8933276662981073710==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PGRpdiBjbGFzcz0ndmNiLWFsZXJ0Jz48dGFibGUgY2xhc3M9J3ZjYi10YWJs
+ZSc+PHRyPjx0aD5UaOG7nWkgZ2lhbjwvdGg+PHRkIGNsYXNzPSd2Y2ItZHQnPjE0LzA5LzIwMjYg
+MTY6MTA8L3RkPjwvdHI+PHRyPjx0aD5T4buRIHRp4buBbjwvdGg+PHRkIGNsYXNzPSd2Y2ItYW10
+Jz4tNS4wMDAuMDAwIFZOxJA8L3RkPjwvdHI+PHRyPjx0aD5O4buZaSBkdW5nPC90aD48dGQgY2xh
+c3M9J3ZjYi1kZXNjJz5HVUkgTUUgTyBTQUkgR09OPC90ZD48L3RyPjwvdGFibGU+PC9kaXY+PC9i
+b2R5PjwvaHRtbD4=
+
+--===============8933276662981073710==--

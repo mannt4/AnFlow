@@ -1,0 +1,1175 @@
+{
+  "version": "1.0",
+  "count": 44,
+  "cases": [
+    {
+      "id": "er_rcpt_amz_paypay",
+      "category": "receipt_card_merge",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "3480",
+        "currency": "JPY",
+        "occurred_at": "2026-09-10T10:00:00+00:00",
+        "merchant": "Amazon.co.jp USB-C Hub",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "amazon.co.jp",
+          "is_receipt": true
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "3480",
+        "currency": "JPY",
+        "occurred_at": "2026-09-10T10:04:00+00:00",
+        "merchant": "AMAZON CO JP",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      }
+    },
+    {
+      "id": "er_rcpt_grab_vcb",
+      "category": "receipt_card_merge",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "245000",
+        "currency": "VND",
+        "occurred_at": "2026-09-11T05:00:00+00:00",
+        "merchant": "GrabFood Bun Bo Hue",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "grab.com",
+          "is_receipt": true
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "245000",
+        "currency": "VND",
+        "occurred_at": "2026-09-11T05:02:00+00:00",
+        "merchant": "GRAB VIETNAM",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "vietcombank.com.vn"
+        }
+      }
+    },
+    {
+      "id": "er_rcpt_shopee_tcb",
+      "category": "receipt_card_merge",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "620000",
+        "currency": "VND",
+        "occurred_at": "2026-09-12T11:00:00+00:00",
+        "merchant": "Shopee Vietnam Mall",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "shopee.vn",
+          "is_receipt": true
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "620000",
+        "currency": "VND",
+        "occurred_at": "2026-09-12T11:05:00+00:00",
+        "merchant": "SHOPEE PAY VN",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "techcombank.com.vn"
+        }
+      }
+    },
+    {
+      "id": "er_rcpt_uber_rakuten",
+      "category": "receipt_card_merge",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "2180",
+        "currency": "JPY",
+        "occurred_at": "2026-09-13T10:30:00+00:00",
+        "merchant": "Uber Eats Afuri Ramen",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "uber.com",
+          "is_receipt": true
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "2180",
+        "currency": "JPY",
+        "occurred_at": "2026-09-13T10:33:00+00:00",
+        "merchant": "UBER EATS JP",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "rakuten-card.co.jp"
+        }
+      }
+    },
+    {
+      "id": "er_rcpt_aeon_mufg",
+      "category": "receipt_card_merge",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "4650",
+        "currency": "JPY",
+        "occurred_at": "2026-09-14T09:00:00+00:00",
+        "merchant": "AEON Supermarket Meguro",
+        "source_channel": "receipt_photo",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "4650",
+        "currency": "JPY",
+        "occurred_at": "2026-09-14T09:03:00+00:00",
+        "merchant": "AEON MEGURO",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      }
+    },
+    {
+      "id": "er_rcpt_uniqlo_card_first",
+      "category": "receipt_card_merge",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "5990",
+        "currency": "JPY",
+        "occurred_at": "2026-09-15T06:00:00+00:00",
+        "merchant": "UNIQLO GINZA",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "5990",
+        "currency": "JPY",
+        "occurred_at": "2026-09-15T06:08:00+00:00",
+        "merchant": "Uniqlo Ginza Flagship Receipt",
+        "source_channel": "receipt_photo",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_rcpt_apple_smbc",
+      "category": "receipt_card_merge",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "1490",
+        "currency": "JPY",
+        "occurred_at": "2026-09-16T03:00:00+00:00",
+        "merchant": "Apple Services iCloud",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "apple.com",
+          "is_receipt": true
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "1490",
+        "currency": "JPY",
+        "occurred_at": "2026-09-16T03:10:00+00:00",
+        "merchant": "APPLE COM BILL",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "smbc-card.com"
+        }
+      }
+    },
+    {
+      "id": "er_rcpt_grabcar_mb",
+      "category": "receipt_card_merge",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "145000",
+        "currency": "VND",
+        "occurred_at": "2026-09-17T12:00:00+00:00",
+        "merchant": "GrabCar Tan Son Nhat",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "grab.com",
+          "is_receipt": true
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "145000",
+        "currency": "VND",
+        "occurred_at": "2026-09-17T12:03:00+00:00",
+        "merchant": "GRAB TRANSPORT",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "mbbank.com.vn"
+        }
+      }
+    },
+    {
+      "id": "er_rcpt_matsuya_photo",
+      "category": "receipt_card_merge",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "840",
+        "currency": "JPY",
+        "occurred_at": "2026-09-18T03:30:00+00:00",
+        "merchant": "Matsuya Shinjuku",
+        "source_channel": "receipt_photo",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "840",
+        "currency": "JPY",
+        "occurred_at": "2026-09-18T03:32:00+00:00",
+        "merchant": "MATSUYA SHINJUKU",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      }
+    },
+    {
+      "id": "er_rcpt_lazada_vcb",
+      "category": "receipt_card_merge",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "390000",
+        "currency": "VND",
+        "occurred_at": "2026-09-19T14:00:00+00:00",
+        "merchant": "Lazada Vietnam Store",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "lazada.vn",
+          "is_receipt": true
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "390000",
+        "currency": "VND",
+        "occurred_at": "2026-09-19T14:06:00+00:00",
+        "merchant": "LAZADA VN",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "vietcombank.com.vn"
+        }
+      }
+    },
+    {
+      "id": "er_hist_paypay_ss_email",
+      "category": "cross_channel_dedup",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "1280",
+        "currency": "JPY",
+        "occurred_at": "2026-09-20T03:00:00+00:00",
+        "merchant": "SEVEN-ELEVEN SHIBUYA",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "1280",
+        "currency": "JPY",
+        "occurred_at": "2026-09-20T03:01:00+00:00",
+        "merchant": "7-Eleven Shibuya",
+        "source_channel": "batch_screenshot",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_hist_vcb_ss_email",
+      "category": "cross_channel_dedup",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "265000",
+        "currency": "VND",
+        "occurred_at": "2026-09-21T05:00:00+00:00",
+        "merchant": "GRABFOOD SAIGON",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "vietcombank.com.vn"
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "265000",
+        "currency": "VND",
+        "occurred_at": "2026-09-21T05:00:00+00:00",
+        "merchant": "GrabFood Saigon",
+        "source_channel": "batch_screenshot",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_hist_mufg_csv_email",
+      "category": "cross_channel_dedup",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "2270",
+        "currency": "JPY",
+        "occurred_at": "2026-09-22T04:00:00+00:00",
+        "merchant": "AMAZON.CO.JP",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "2270",
+        "currency": "JPY",
+        "occurred_at": "2026-09-22T00:00:00+00:00",
+        "merchant": "AMAZON.CO.JP",
+        "source_channel": "csv_pdf",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_hist_rakuten_csv_email",
+      "category": "cross_channel_dedup",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "15800",
+        "currency": "JPY",
+        "occurred_at": "2026-09-23T07:00:00+00:00",
+        "merchant": "BIC CAMERA SHIBUYA",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "rakuten-card.co.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "15800",
+        "currency": "JPY",
+        "occurred_at": "2026-09-23T00:00:00+00:00",
+        "merchant": "BIC CAMERA SHIBUYA",
+        "source_channel": "csv_pdf",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_hist_momo_ss_email",
+      "category": "cross_channel_dedup",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "320000",
+        "currency": "VND",
+        "occurred_at": "2026-09-24T04:00:00+00:00",
+        "merchant": "BACH HOA XANH Q3",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "momo.vn"
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "320000",
+        "currency": "VND",
+        "occurred_at": "2026-09-24T04:02:00+00:00",
+        "merchant": "Bach Hoa Xanh Q3",
+        "source_channel": "batch_screenshot",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_hist_ss_csv_cross",
+      "category": "cross_channel_dedup",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "1180",
+        "currency": "JPY",
+        "occurred_at": "2026-09-25T03:30:00+00:00",
+        "merchant": "ICHIRAN RAMEN SHIBUYA",
+        "source_channel": "batch_screenshot",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "1180",
+        "currency": "JPY",
+        "occurred_at": "2026-09-25T00:00:00+00:00",
+        "merchant": "Ichiran Ramen Shibuya",
+        "source_channel": "csv_pdf",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_hist_voice_bank",
+      "category": "cross_channel_dedup",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "650",
+        "currency": "JPY",
+        "occurred_at": "2026-09-26T06:00:00+00:00",
+        "merchant": "STARBUCKS NAKAMEGURO",
+        "source_channel": "voice",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "650",
+        "currency": "JPY",
+        "occurred_at": "2026-09-26T06:05:00+00:00",
+        "merchant": "STARBUCKS NAKAMEGURO",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      }
+    },
+    {
+      "id": "er_hist_qtext_bank",
+      "category": "cross_channel_dedup",
+      "expected_action": "merged_duplicate",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "450000",
+        "currency": "VND",
+        "occurred_at": "2026-09-27T08:00:00+00:00",
+        "merchant": "CIRCLE K QUAN 1",
+        "source_channel": "quick_text",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "450000",
+        "currency": "VND",
+        "occurred_at": "2026-09-27T08:03:00+00:00",
+        "merchant": "CIRCLE K QUAN 1",
+        "source_channel": "email",
+        "metadata": {
+          "sender_domain": "techcombank.com.vn"
+        }
+      }
+    },
+    {
+      "id": "er_fx_wise_jpy_vnd_1",
+      "category": "transfer_or_repayment",
+      "expected_action": "linked_transfer",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "50000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-10T06:00:00+00:00",
+        "merchant": "WISE TRANSFER TOKYO",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "8350000",
+        "currency": "VND",
+        "occurred_at": "2026-09-10T09:00:00+00:00",
+        "merchant": "WISE REMITTANCE VCB",
+        "source_channel": "email",
+        "account_key": "vcb",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_fx_wise_jpy_vnd_2",
+      "category": "transfer_or_repayment",
+      "expected_action": "linked_transfer",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "100000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-12T04:00:00+00:00",
+        "merchant": "WISE OVERSEAS REMIT",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "16600000",
+        "currency": "VND",
+        "occurred_at": "2026-09-12T16:00:00+00:00",
+        "merchant": "WISE TRANSFER RECEIVED",
+        "source_channel": "email",
+        "account_key": "vcb",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_fx_wise_jpy_vnd_3",
+      "category": "transfer_or_repayment",
+      "expected_action": "linked_transfer",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "30000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-14T08:00:00+00:00",
+        "merchant": "海外送金 WISE",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "4980000",
+        "currency": "VND",
+        "occurred_at": "2026-09-15T02:00:00+00:00",
+        "merchant": "KIỀU HỐI WISE VCB",
+        "source_channel": "email",
+        "account_key": "vcb",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_fx_usd_jpy_4",
+      "category": "transfer_or_repayment",
+      "expected_action": "linked_transfer",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "500.00",
+        "currency": "USD",
+        "occurred_at": "2026-09-16T02:00:00+00:00",
+        "merchant": "WISE USD TO JPY TRANSFER",
+        "source_channel": "email",
+        "account_key": "usd_bank",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "74200",
+        "currency": "JPY",
+        "occurred_at": "2026-09-16T10:00:00+00:00",
+        "merchant": "WISE DEPOSIT MUFG",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_repay_mufg_paypaycard",
+      "category": "transfer_or_repayment",
+      "expected_action": "linked_transfer",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "38400",
+        "currency": "JPY",
+        "occurred_at": "2026-09-27T00:00:00+00:00",
+        "merchant": "PAYPAYカード 口座振替",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "38400",
+        "currency": "JPY",
+        "occurred_at": "2026-09-27T02:00:00+00:00",
+        "merchant": "PAYPAY CARD PAYMENT RECEIVED",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_repay_mufg_rakuten",
+      "category": "transfer_or_repayment",
+      "expected_action": "linked_transfer",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "42500",
+        "currency": "JPY",
+        "occurred_at": "2026-09-27T01:00:00+00:00",
+        "merchant": "楽天カード 引き落とし",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "42500",
+        "currency": "JPY",
+        "occurred_at": "2026-09-27T04:00:00+00:00",
+        "merchant": "RAKUTEN CARD REPAYMENT",
+        "source_channel": "email",
+        "account_key": "rakuten_card",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_topup_mufg_paypay",
+      "category": "transfer_or_repayment",
+      "expected_action": "linked_transfer",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "20000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-18T05:00:00+00:00",
+        "merchant": "PAYPAYチャージ MUFG",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "20000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-18T05:01:00+00:00",
+        "merchant": "PAYPAY TOP UP",
+        "source_channel": "email",
+        "account_key": "paypay",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_topup_card_pasmo",
+      "category": "transfer_or_repayment",
+      "expected_action": "linked_transfer",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "5000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-19T00:30:00+00:00",
+        "merchant": "モバイルPASMO チャージ",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "5000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-19T00:31:00+00:00",
+        "merchant": "PASMO WALLET CHARGE",
+        "source_channel": "email",
+        "account_key": "pasmo",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_topup_vcb_momo",
+      "category": "transfer_or_repayment",
+      "expected_action": "linked_transfer",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "2000000",
+        "currency": "VND",
+        "occurred_at": "2026-09-20T03:00:00+00:00",
+        "merchant": "NẠP VÍ MOMO VCB",
+        "source_channel": "email",
+        "account_key": "vcb",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "2000000",
+        "currency": "VND",
+        "occurred_at": "2026-09-20T03:01:00+00:00",
+        "merchant": "MOMO TOP UP FROM VCB",
+        "source_channel": "email",
+        "account_key": "momo",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_topup_mufg_suica",
+      "category": "transfer_or_repayment",
+      "expected_action": "linked_transfer",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "3000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-21T01:00:00+00:00",
+        "merchant": "モバイルSUICA チャージ",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "3000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-21T01:01:00+00:00",
+        "merchant": "SUICA TOP UP",
+        "source_channel": "email",
+        "account_key": "pasmo",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_refund_amazon_jp",
+      "category": "refund_distinct",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "3480",
+        "currency": "JPY",
+        "occurred_at": "2026-09-10T10:00:00+00:00",
+        "merchant": "AMAZON CO JP",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "refund",
+        "amount": "3480",
+        "currency": "JPY",
+        "occurred_at": "2026-09-11T10:00:00+00:00",
+        "merchant": "AMAZON CO JP REFUND",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      }
+    },
+    {
+      "id": "er_refund_shopee_vn",
+      "category": "refund_distinct",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "620000",
+        "currency": "VND",
+        "occurred_at": "2026-09-12T10:00:00+00:00",
+        "merchant": "SHOPEE VIETNAM",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "refund",
+        "amount": "620000",
+        "currency": "VND",
+        "occurred_at": "2026-09-13T10:00:00+00:00",
+        "merchant": "SHOPEE HOAN TIEN",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      }
+    },
+    {
+      "id": "er_refund_uniqlo_jp",
+      "category": "refund_distinct",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "4990",
+        "currency": "JPY",
+        "occurred_at": "2026-09-14T10:00:00+00:00",
+        "merchant": "UNIQLO GINZA",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "refund",
+        "amount": "4990",
+        "currency": "JPY",
+        "occurred_at": "2026-09-14T14:00:00+00:00",
+        "merchant": "UNIQLO GINZA 返金",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      }
+    },
+    {
+      "id": "er_refund_grab_vn",
+      "category": "refund_distinct",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "145000",
+        "currency": "VND",
+        "occurred_at": "2026-09-15T10:00:00+00:00",
+        "merchant": "GRABCAR SAIGON",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "refund",
+        "amount": "145000",
+        "currency": "VND",
+        "occurred_at": "2026-09-15T10:30:00+00:00",
+        "merchant": "GRAB REFUND",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "paypay-card.co.jp"
+        }
+      }
+    },
+    {
+      "id": "er_neg_two_konbini_coffees",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "180",
+        "currency": "JPY",
+        "occurred_at": "2026-09-10T00:10:00+00:00",
+        "merchant": "SEVEN-ELEVEN SHIBUYA",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "180",
+        "currency": "JPY",
+        "occurred_at": "2026-09-10T00:30:00+00:00",
+        "merchant": "SEVEN-ELEVEN SHIBUYA",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      }
+    },
+    {
+      "id": "er_neg_two_lawson_same_day",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "550",
+        "currency": "JPY",
+        "occurred_at": "2026-09-11T02:00:00+00:00",
+        "merchant": "LAWSON MEGURO",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "550",
+        "currency": "JPY",
+        "occurred_at": "2026-09-11T05:00:00+00:00",
+        "merchant": "LAWSON MEGURO",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      }
+    },
+    {
+      "id": "er_neg_two_metro_rides",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "220",
+        "currency": "JPY",
+        "occurred_at": "2026-09-12T00:00:00+00:00",
+        "merchant": "TOKYO METRO",
+        "source_channel": "batch_screenshot",
+        "account_key": "pasmo",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "220",
+        "currency": "JPY",
+        "occurred_at": "2026-09-12T09:00:00+00:00",
+        "merchant": "TOKYO METRO",
+        "source_channel": "batch_screenshot",
+        "account_key": "pasmo",
+        "metadata": {}
+      }
+    },
+    {
+      "id": "er_neg_two_grab_rides_vn",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "65000",
+        "currency": "VND",
+        "occurred_at": "2026-09-13T01:00:00+00:00",
+        "merchant": "GRABBIKE Q1",
+        "source_channel": "email",
+        "account_key": "vcb",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "65000",
+        "currency": "VND",
+        "occurred_at": "2026-09-13T10:00:00+00:00",
+        "merchant": "GRABBIKE Q1",
+        "source_channel": "email",
+        "account_key": "vcb",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      }
+    },
+    {
+      "id": "er_neg_two_starbucks_same_card",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "620",
+        "currency": "JPY",
+        "occurred_at": "2026-09-14T01:00:00+00:00",
+        "merchant": "STARBUCKS SHIBUYA",
+        "source_channel": "email",
+        "account_key": "rakuten_card",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "620",
+        "currency": "JPY",
+        "occurred_at": "2026-09-14T06:00:00+00:00",
+        "merchant": "STARBUCKS SHIBUYA",
+        "source_channel": "email",
+        "account_key": "rakuten_card",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      }
+    },
+    {
+      "id": "er_neg_two_amazon_same_card",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "1980",
+        "currency": "JPY",
+        "occurred_at": "2026-09-15T04:00:00+00:00",
+        "merchant": "AMAZON.CO.JP",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "1980",
+        "currency": "JPY",
+        "occurred_at": "2026-09-15T08:00:00+00:00",
+        "merchant": "AMAZON.CO.JP",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      }
+    },
+    {
+      "id": "er_neg_diff_amount_same_shop",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "680",
+        "currency": "JPY",
+        "occurred_at": "2026-09-16T03:00:00+00:00",
+        "merchant": "SEVEN-ELEVEN",
+        "source_channel": "receipt_photo",
+        "account_key": "paypay",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "780",
+        "currency": "JPY",
+        "occurred_at": "2026-09-16T03:02:00+00:00",
+        "merchant": "SEVEN-ELEVEN",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      }
+    },
+    {
+      "id": "er_neg_diff_currency_same_num",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "500",
+        "currency": "JPY",
+        "occurred_at": "2026-09-17T03:00:00+00:00",
+        "merchant": "ONLINE SHOP",
+        "source_channel": "receipt_photo",
+        "account_key": "mufg",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "500",
+        "currency": "USD",
+        "occurred_at": "2026-09-17T03:02:00+00:00",
+        "merchant": "ONLINE SHOP",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      }
+    },
+    {
+      "id": "er_neg_out_of_window_rcpt",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "3480",
+        "currency": "JPY",
+        "occurred_at": "2026-09-10T10:00:00+00:00",
+        "merchant": "AMAZON CO JP",
+        "source_channel": "receipt_photo",
+        "account_key": "paypay_card",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "3480",
+        "currency": "JPY",
+        "occurred_at": "2026-09-15T10:00:00+00:00",
+        "merchant": "AMAZON CO JP",
+        "source_channel": "email",
+        "account_key": "paypay_card",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      }
+    },
+    {
+      "id": "er_neg_fx_band_exceeded",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "50000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-18T05:00:00+00:00",
+        "merchant": "WISE TRANSFER",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "12500000",
+        "currency": "VND",
+        "occurred_at": "2026-09-18T08:00:00+00:00",
+        "merchant": "SALARY BONUS VCB",
+        "source_channel": "email",
+        "account_key": "vcb",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      }
+    },
+    {
+      "id": "er_neg_same_acct_opposites",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "10000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-19T05:00:00+00:00",
+        "merchant": "ATM WITHDRAWAL",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      },
+      "tx2": {
+        "tx_type": "income",
+        "amount": "10000",
+        "currency": "JPY",
+        "occurred_at": "2026-09-19T06:00:00+00:00",
+        "merchant": "CASHBACK BONUS",
+        "source_channel": "email",
+        "account_key": "mufg",
+        "metadata": {
+          "sender_domain": "debit.bk.mufg.jp"
+        }
+      }
+    },
+    {
+      "id": "er_neg_two_vending_manual",
+      "category": "negative_near_duplicate",
+      "expected_action": "none",
+      "tx1": {
+        "tx_type": "expense",
+        "amount": "160",
+        "currency": "JPY",
+        "occurred_at": "2026-09-20T01:00:00+00:00",
+        "merchant": "VENDING MACHINE",
+        "source_channel": "quick_text",
+        "account_key": "cash_jpy",
+        "metadata": {}
+      },
+      "tx2": {
+        "tx_type": "expense",
+        "amount": "160",
+        "currency": "JPY",
+        "occurred_at": "2026-09-20T01:25:00+00:00",
+        "merchant": "VENDING MACHINE",
+        "source_channel": "quick_text",
+        "account_key": "cash_jpy",
+        "metadata": {}
+      }
+    }
+  ]
+}

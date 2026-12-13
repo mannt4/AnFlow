@@ -54,6 +54,7 @@ class MultimodalExtractor:
         sanitized_subject: str,
         framed_body_text: str,
         sanitized_body_html: str | None = None,
+        received_at: datetime | None = None,
         tier: ModelTier = ModelTier.TIER_1_MULTIMODAL,
         byok: BYOKConfig | None = None,
     ) -> tuple[ExtractedTransactionBatch, LLMCompletionResult]:
@@ -62,13 +63,19 @@ class MultimodalExtractor:
         if sanitized_body_html:
             body_section = f"{framed_body_text}\n\nHTML_EXCERPT:\n{sanitized_body_html[:6000]}"
 
+        date_header_line = (
+            f"Email Date header (fallback if body omits timestamp): {received_at.isoformat()}\n"
+            if received_at is not None
+            else ""
+        )
         messages = [
             {"role": "system", "content": _EXTRACTION_SYSTEM_PROMPT},
             {
                 "role": "user",
                 "content": (
                     f"Channel: email\nSender domain: {sender_domain}\n"
-                    f"Subject: {sanitized_subject}\n\n{body_section}"
+                    f"Subject: {sanitized_subject}\n"
+                    f"{date_header_line}\n{body_section}"
                 ),
             },
         ]

@@ -1,0 +1,16 @@
+{
+  "fixture_id": "gmail_forwarding_verify",
+  "split": "public_ci",
+  "eml_file": "gmail_forwarding_verify.eml",
+  "sender": "forwarding-noreply@google.com",
+  "sender_domain": "google.com",
+  "subject": "Gmail Forwarding Confirmation - Receive Mail from test.user@example.invalid",
+  "received_at": "2026-09-22T09:00:00+00:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "gmail_verify",
+  "expected_transactions": [],
+  "pii_assertion_passed": true,
+  "expected_verify_code": "00000001",
+  "expected_verify_url": "https://mail-settings.google.com/mail/vf-abc123xyz-test"
+}

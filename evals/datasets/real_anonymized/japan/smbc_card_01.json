@@ -1,0 +1,22 @@
+{
+  "fixture_id": "smbc_card_01",
+  "split": "public_ci",
+  "eml_file": "smbc_card_01.eml",
+  "sender": "statement@vpass.ne.jp",
+  "sender_domain": "vpass.ne.jp",
+  "subject": "ご利用のお知らせ【三井住友カード】",
+  "received_at": "2026-09-20T10:15:00+09:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "1180",
+      "currency": "JPY",
+      "merchant": "ICHIRAN RAMEN SHIBUYA",
+      "occurred_date": "2026-09-20"
+    }
+  ],
+  "pii_assertion_passed": true
+}

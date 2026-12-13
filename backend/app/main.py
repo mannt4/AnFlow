@@ -15,6 +15,7 @@ from app.api.auth import router as auth_router
 from app.api.hitl import router as hitl_router
 from app.api.ingest import router as ingest_router
 from app.api.ledger import router as ledger_router
+from app.api.metrics import router as metrics_router
 from app.api.sandbox import router as sandbox_router
 from app.core.config import get_settings
 from app.core.database import close_db_manager, get_db_manager
@@ -76,6 +77,7 @@ def create_app() -> FastAPI:
     app.include_router(hitl_router)
     app.include_router(agent_router)
     app.include_router(sandbox_router)
+    app.include_router(metrics_router)
     return app
 
 

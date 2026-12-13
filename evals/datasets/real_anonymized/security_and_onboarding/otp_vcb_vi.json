@@ -1,0 +1,14 @@
+{
+  "fixture_id": "otp_vcb_vi",
+  "split": "public_ci",
+  "eml_file": "otp_vcb_vi.eml",
+  "sender": "security@vietcombank.com.vn",
+  "sender_domain": "vietcombank.com.vn",
+  "subject": "Mã OTP xác thực giao dịch VCB Digibank",
+  "received_at": "2026-09-21T10:05:00+07:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "dropped_otp",
+  "expected_transactions": [],
+  "pii_assertion_passed": true
+}

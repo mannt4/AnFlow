@@ -1,0 +1,22 @@
+{
+  "fixture_id": "mbbank_01",
+  "split": "public_ci",
+  "eml_file": "mbbank_01.eml",
+  "sender": "no-reply@mbbank.com.vn",
+  "sender_domain": "mbbank.com.vn",
+  "subject": "MB Bank - Biến động số dư tài khoản",
+  "received_at": "2026-09-16T14:25:00+07:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "195000",
+      "currency": "VND",
+      "merchant": "PHUC LONG COFFEE",
+      "occurred_date": "2026-09-16"
+    }
+  ],
+  "pii_assertion_passed": true
+}

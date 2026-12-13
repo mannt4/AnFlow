@@ -1,0 +1,22 @@
+{
+  "fixture_id": "shopee_vn_01",
+  "split": "public_ci",
+  "eml_file": "shopee_vn_01.eml",
+  "sender": "order@shopee.vn",
+  "sender_domain": "shopee.vn",
+  "subject": "Xác nhận đơn hàng Shopee",
+  "received_at": "2026-09-18T20:30:00+07:00",
+  "content_type": "multipart/alternative",
+  "has_html": true,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "780000",
+      "currency": "VND",
+      "merchant": "SHOPEE VIETNAM MALL",
+      "occurred_date": "2026-09-18"
+    }
+  ],
+  "pii_assertion_passed": true
+}

@@ -1,0 +1,36 @@
+{
+  "fixture_id": "jp_shift_jis_statement",
+  "file": "jp_shift_jis_statement.csv",
+  "encoding": "cp932",
+  "currency_hint": "JPY",
+  "expected_transactions": [
+    {
+      "occurred_date": "2026-09-10",
+      "merchant": "セブン-イレブン渋谷店",
+      "amount": "780",
+      "currency": "JPY",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-09-11",
+      "merchant": "ユニクロ銀座店",
+      "amount": "4990",
+      "currency": "JPY",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-09-12",
+      "merchant": "モバイルPASMOチャージ",
+      "amount": "3000",
+      "currency": "JPY",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-09-13",
+      "merchant": "イオン目黒店",
+      "amount": "5240",
+      "currency": "JPY",
+      "tx_type": "expense"
+    }
+  ]
+}

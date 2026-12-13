@@ -1,0 +1,27 @@
+Content-Type: multipart/alternative;
+ boundary="===============2384742932270643468=="
+MIME-Version: 1.0
+From: =?utf-8?q?Wise?= <noreply@wise.com>
+To: test.user@example.invalid
+Subject: =?utf-8?q?Your_JPY_to_VND_transfer_is_on_its_way?=
+Date: Sun, 27 Sep 2026 15:00:00 +0900
+Message-ID: <wise_remit_01@wise.com>
+
+--===============2384742932270643468==
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+RGVhciBUQVJPIFlBTUFEQSwKRGF0ZTogMjAyNi0wOS0yNyAxNTowMApNZXJjaGFudDogV0lTRSBU
+UkFOU0ZFUiBUT0tZTyBUTyBTQUlHT04KQW1vdW50OiBKUFkgNTAsMDAwCg==
+
+--===============2384742932270643468==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PGRpdiBjbGFzcz0nd2lzZS1ib3gnPjxwIGNsYXNzPSd3LWR0Jz4yMDI2LTA5
+LTI3IDE1OjAwPC9wPjxwIGNsYXNzPSd3LW0nPldJU0UgVFJBTlNGRVIgVE9LWU8gVE8gU0FJR09O
+PC9wPjxwIGNsYXNzPSd3LWEnPkpQWSA1MCwwMDA8L3A+PC9kaXY+PC9ib2R5PjwvaHRtbD4=
+
+--===============2384742932270643468==--

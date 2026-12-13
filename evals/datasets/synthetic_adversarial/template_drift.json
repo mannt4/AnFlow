@@ -1,0 +1,312 @@
+{
+  "version": "1.0",
+  "count": 18,
+  "cases": [
+    {
+      "id": "rakuten_dom_table_to_grid",
+      "mode": "html",
+      "sender_domain": "drift-rakuten.test",
+      "subject": "【楽天カード】カード利用のお知らせ",
+      "v1_body_html": "<html><body><div class='legacy-mail'><table class='tx-tbl'><tr><th>Date</th><td class='old-dt'>2026/09/10 12:15</td></tr><tr><th>Merchant</th><td class='old-merch'>STARBUCKS SHIBUYA</td></tr><tr><th>Amount</th><td class='old-amt'>¥1,280</td></tr></table></div></body></html>",
+      "v1_body_text": "利用日時: 2026/09/10 12:15\nご利用先: STARBUCKS SHIBUYA\nご利用金額: ¥1,280",
+      "v2_body_html": "<html><body><section id='modern-v2'><header class='promo'>App Notice v2</header><div class='kv-grid'><span data-field='ts'>2026/09/10 12:15</span><strong data-field='vendor'>STARBUCKS SHIBUYA</strong><em data-field='total'>¥1,280</em></div></section></body></html>",
+      "v2_body_text": "利用日時: 2026/09/10 12:15\nご利用先: STARBUCKS SHIBUYA\nご利用金額: ¥1,280",
+      "received_at": "2026-09-10T12:00:00+09:00",
+      "expected": {
+        "amount": "1280",
+        "currency": "JPY",
+        "merchant": "STARBUCKS SHIBUYA",
+        "occurred_date": "2026-09-10"
+      }
+    },
+    {
+      "id": "paypay_card_class_rename",
+      "mode": "html",
+      "sender_domain": "drift-paypaycard.test",
+      "subject": "【PayPayカード】ご利用速報",
+      "v1_body_html": "<html><body><div class='legacy-mail'><table class='tx-tbl'><tr><th>Date</th><td class='old-dt'>2026/09/11 08:30</td></tr><tr><th>Merchant</th><td class='old-merch'>SEVEN-ELEVEN SHINJUKU</td></tr><tr><th>Amount</th><td class='old-amt'>¥680</td></tr></table></div></body></html>",
+      "v1_body_text": "利用日時: 2026/09/11 08:30\nご利用先: SEVEN-ELEVEN SHINJUKU\nご利用金額: ¥680",
+      "v2_body_html": "<html><body><section id='modern-v2'><header class='promo'>App Notice v2</header><div class='kv-grid'><span data-field='ts'>2026/09/11 08:30</span><strong data-field='vendor'>SEVEN-ELEVEN SHINJUKU</strong><em data-field='total'>¥680</em></div></section></body></html>",
+      "v2_body_text": "利用日時: 2026/09/11 08:30\nご利用先: SEVEN-ELEVEN SHINJUKU\nご利用金額: ¥680",
+      "received_at": "2026-09-11T12:00:00+09:00",
+      "expected": {
+        "amount": "680",
+        "currency": "JPY",
+        "merchant": "SEVEN-ELEVEN SHINJUKU",
+        "occurred_date": "2026-09-11"
+      }
+    },
+    {
+      "id": "vcb_table_to_cards",
+      "mode": "html",
+      "sender_domain": "drift-vcb.test",
+      "subject": "Vietcombank - Thông báo biến động số dư",
+      "v1_body_html": "<html><body><div class='legacy-mail'><table class='tx-tbl'><tr><th>Date</th><td class='old-dt'>12/09/2026 09:45</td></tr><tr><th>Merchant</th><td class='old-merch'>HIGHLANDS COFFEE Q1</td></tr><tr><th>Amount</th><td class='old-amt'>1.250.000 VNĐ</td></tr></table></div></body></html>",
+      "v1_body_text": "利用日時: 12/09/2026 09:45\nご利用先: HIGHLANDS COFFEE Q1\nご利用金額: 1.250.000 VNĐ",
+      "v2_body_html": "<html><body><section id='modern-v2'><header class='promo'>App Notice v2</header><div class='kv-grid'><span data-field='ts'>12/09/2026 09:45</span><strong data-field='vendor'>HIGHLANDS COFFEE Q1</strong><em data-field='total'>1.250.000 VNĐ</em></div></section></body></html>",
+      "v2_body_text": "利用日時: 12/09/2026 09:45\nご利用先: HIGHLANDS COFFEE Q1\nご利用金額: 1.250.000 VNĐ",
+      "received_at": "2026-09-12T12:00:00+07:00",
+      "expected": {
+        "amount": "1250000",
+        "currency": "VND",
+        "merchant": "HIGHLANDS COFFEE Q1",
+        "occurred_date": "2026-09-12"
+      }
+    },
+    {
+      "id": "tcb_wrapper_banner_added",
+      "mode": "html",
+      "sender_domain": "drift-tcb.test",
+      "subject": "Techcombank - Thông báo giao dịch",
+      "v1_body_html": "<html><body><div class='legacy-mail'><table class='tx-tbl'><tr><th>Date</th><td class='old-dt'>13/09/2026 14:20</td></tr><tr><th>Merchant</th><td class='old-merch'>CIRCLE K DISTRICT 1</td></tr><tr><th>Amount</th><td class='old-amt'>450,000 VND</td></tr></table></div></body></html>",
+      "v1_body_text": "利用日時: 13/09/2026 14:20\nご利用先: CIRCLE K DISTRICT 1\nご利用金額: 450,000 VND",
+      "v2_body_html": "<html><body><section id='modern-v2'><header class='promo'>App Notice v2</header><div class='kv-grid'><span data-field='ts'>13/09/2026 14:20</span><strong data-field='vendor'>CIRCLE K DISTRICT 1</strong><em data-field='total'>450,000 VND</em></div></section></body></html>",
+      "v2_body_text": "利用日時: 13/09/2026 14:20\nご利用先: CIRCLE K DISTRICT 1\nご利用金額: 450,000 VND",
+      "received_at": "2026-09-13T12:00:00+07:00",
+      "expected": {
+        "amount": "450000",
+        "currency": "VND",
+        "merchant": "CIRCLE K DISTRICT 1",
+        "occurred_date": "2026-09-13"
+      }
+    },
+    {
+      "id": "amazon_jp_span_to_dl",
+      "mode": "html",
+      "sender_domain": "drift-amazonjp.test",
+      "subject": "Amazon.co.jp ご注文の確認",
+      "v1_body_html": "<html><body><div class='legacy-mail'><table class='tx-tbl'><tr><th>Date</th><td class='old-dt'>2026/09/14 19:00</td></tr><tr><th>Merchant</th><td class='old-merch'>AMAZON CO JP BOOKS</td></tr><tr><th>Amount</th><td class='old-amt'>¥3,480</td></tr></table></div></body></html>",
+      "v1_body_text": "利用日時: 2026/09/14 19:00\nご利用先: AMAZON CO JP BOOKS\nご利用金額: ¥3,480",
+      "v2_body_html": "<html><body><section id='modern-v2'><header class='promo'>App Notice v2</header><div class='kv-grid'><span data-field='ts'>2026/09/14 19:00</span><strong data-field='vendor'>AMAZON CO JP BOOKS</strong><em data-field='total'>¥3,480</em></div></section></body></html>",
+      "v2_body_text": "利用日時: 2026/09/14 19:00\nご利用先: AMAZON CO JP BOOKS\nご利用金額: ¥3,480",
+      "received_at": "2026-09-14T12:00:00+09:00",
+      "expected": {
+        "amount": "3480",
+        "currency": "JPY",
+        "merchant": "AMAZON CO JP BOOKS",
+        "occurred_date": "2026-09-14"
+      }
+    },
+    {
+      "id": "grab_vn_layout_v2",
+      "mode": "html",
+      "sender_domain": "drift-grab.test",
+      "subject": "Your Grab E-Receipt",
+      "v1_body_html": "<html><body><div class='legacy-mail'><table class='tx-tbl'><tr><th>Date</th><td class='old-dt'>2026-09-15 18:10</td></tr><tr><th>Merchant</th><td class='old-merch'>GRABCAR TAN SON NHAT</td></tr><tr><th>Amount</th><td class='old-amt'>145,000 VND</td></tr></table></div></body></html>",
+      "v1_body_text": "利用日時: 2026-09-15 18:10\nご利用先: GRABCAR TAN SON NHAT\nご利用金額: 145,000 VND",
+      "v2_body_html": "<html><body><section id='modern-v2'><header class='promo'>App Notice v2</header><div class='kv-grid'><span data-field='ts'>2026-09-15 18:10</span><strong data-field='vendor'>GRABCAR TAN SON NHAT</strong><em data-field='total'>145,000 VND</em></div></section></body></html>",
+      "v2_body_text": "利用日時: 2026-09-15 18:10\nご利用先: GRABCAR TAN SON NHAT\nご利用金額: 145,000 VND",
+      "received_at": "2026-09-15T12:00:00+07:00",
+      "expected": {
+        "amount": "145000",
+        "currency": "VND",
+        "merchant": "GRABCAR TAN SON NHAT",
+        "occurred_date": "2026-09-15"
+      }
+    },
+    {
+      "id": "shopee_vn_flex_cards",
+      "mode": "html",
+      "sender_domain": "drift-shopee.test",
+      "subject": "Xác nhận đơn hàng Shopee",
+      "v1_body_html": "<html><body><div class='legacy-mail'><table class='tx-tbl'><tr><th>Date</th><td class='old-dt'>16/09/2026 20:00</td></tr><tr><th>Merchant</th><td class='old-merch'>SHOPEE VIETNAM MALL</td></tr><tr><th>Amount</th><td class='old-amt'>780.000 VNĐ</td></tr></table></div></body></html>",
+      "v1_body_text": "利用日時: 16/09/2026 20:00\nご利用先: SHOPEE VIETNAM MALL\nご利用金額: 780.000 VNĐ",
+      "v2_body_html": "<html><body><section id='modern-v2'><header class='promo'>App Notice v2</header><div class='kv-grid'><span data-field='ts'>16/09/2026 20:00</span><strong data-field='vendor'>SHOPEE VIETNAM MALL</strong><em data-field='total'>780.000 VNĐ</em></div></section></body></html>",
+      "v2_body_text": "利用日時: 16/09/2026 20:00\nご利用先: SHOPEE VIETNAM MALL\nご利用金額: 780.000 VNĐ",
+      "received_at": "2026-09-16T12:00:00+07:00",
+      "expected": {
+        "amount": "780000",
+        "currency": "VND",
+        "merchant": "SHOPEE VIETNAM MALL",
+        "occurred_date": "2026-09-16"
+      }
+    },
+    {
+      "id": "wise_fx_modern_dom",
+      "mode": "html",
+      "sender_domain": "drift-wise.test",
+      "subject": "Your Wise transfer receipt",
+      "v1_body_html": "<html><body><div class='legacy-mail'><table class='tx-tbl'><tr><th>Date</th><td class='old-dt'>2026-09-17 15:00</td></tr><tr><th>Merchant</th><td class='old-merch'>WISE TRANSFER TOKYO</td></tr><tr><th>Amount</th><td class='old-amt'>¥50,000</td></tr></table></div></body></html>",
+      "v1_body_text": "利用日時: 2026-09-17 15:00\nご利用先: WISE TRANSFER TOKYO\nご利用金額: ¥50,000",
+      "v2_body_html": "<html><body><section id='modern-v2'><header class='promo'>App Notice v2</header><div class='kv-grid'><span data-field='ts'>2026-09-17 15:00</span><strong data-field='vendor'>WISE TRANSFER TOKYO</strong><em data-field='total'>¥50,000</em></div></section></body></html>",
+      "v2_body_text": "利用日時: 2026-09-17 15:00\nご利用先: WISE TRANSFER TOKYO\nご利用金額: ¥50,000",
+      "received_at": "2026-09-17T12:00:00+09:00",
+      "expected": {
+        "amount": "50000",
+        "currency": "JPY",
+        "merchant": "WISE TRANSFER TOKYO",
+        "occurred_date": "2026-09-17"
+      }
+    },
+    {
+      "id": "ubereats_jp_section_v2",
+      "mode": "html",
+      "sender_domain": "drift-ubereats.test",
+      "subject": "Uber Eats のご注文領収書",
+      "v1_body_html": "<html><body><div class='legacy-mail'><table class='tx-tbl'><tr><th>Date</th><td class='old-dt'>2026/09/18 20:15</td></tr><tr><th>Merchant</th><td class='old-merch'>UBER EATS AFURI</td></tr><tr><th>Amount</th><td class='old-amt'>¥2,180</td></tr></table></div></body></html>",
+      "v1_body_text": "利用日時: 2026/09/18 20:15\nご利用先: UBER EATS AFURI\nご利用金額: ¥2,180",
+      "v2_body_html": "<html><body><section id='modern-v2'><header class='promo'>App Notice v2</header><div class='kv-grid'><span data-field='ts'>2026/09/18 20:15</span><strong data-field='vendor'>UBER EATS AFURI</strong><em data-field='total'>¥2,180</em></div></section></body></html>",
+      "v2_body_text": "利用日時: 2026/09/18 20:15\nご利用先: UBER EATS AFURI\nご利用金額: ¥2,180",
+      "received_at": "2026-09-18T12:00:00+09:00",
+      "expected": {
+        "amount": "2180",
+        "currency": "JPY",
+        "merchant": "UBER EATS AFURI",
+        "occurred_date": "2026-09-18"
+      }
+    },
+    {
+      "id": "momo_vn_grid_redesign",
+      "mode": "html",
+      "sender_domain": "drift-momo.test",
+      "subject": "MoMo - Thanh toán thành công",
+      "v1_body_html": "<html><body><div class='legacy-mail'><table class='tx-tbl'><tr><th>Date</th><td class='old-dt'>19/09/2026 11:30</td></tr><tr><th>Merchant</th><td class='old-merch'>BACH HOA XANH Q3</td></tr><tr><th>Amount</th><td class='old-amt'>320,000 VND</td></tr></table></div></body></html>",
+      "v1_body_text": "利用日時: 19/09/2026 11:30\nご利用先: BACH HOA XANH Q3\nご利用金額: 320,000 VND",
+      "v2_body_html": "<html><body><section id='modern-v2'><header class='promo'>App Notice v2</header><div class='kv-grid'><span data-field='ts'>19/09/2026 11:30</span><strong data-field='vendor'>BACH HOA XANH Q3</strong><em data-field='total'>320,000 VND</em></div></section></body></html>",
+      "v2_body_text": "利用日時: 19/09/2026 11:30\nご利用先: BACH HOA XANH Q3\nご利用金額: 320,000 VND",
+      "received_at": "2026-09-19T12:00:00+07:00",
+      "expected": {
+        "amount": "320000",
+        "currency": "VND",
+        "merchant": "BACH HOA XANH Q3",
+        "occurred_date": "2026-09-19"
+      }
+    },
+    {
+      "id": "mufg_plain_label_drift_debit",
+      "mode": "plain_text",
+      "sender_domain": "drift-mufg-plain.test",
+      "subject": "【三菱ＵＦＪ‐ＶＩＳＡデビット】ご利用のお知らせ",
+      "v1_body_html": null,
+      "v1_body_text": "TARO YAMADA様\n\n三菱ＵＦＪ‐ＶＩＳＡデビットのご利用がありましたので、ご連絡いたします。\n\nご利用金額（円）　  : 160\nご利用先　　　　　　: POVO CHARGES\n",
+      "v2_body_html": null,
+      "v2_body_text": "TARO YAMADA様\n\n三菱ＵＦＪ‐ＶＩＳＡデビット ご利用速報（新フォーマット）\n\nお引落金額（円）　　: 160\n加盟店名　　　　　　: POVO CHARGES\n",
+      "received_at": "2026-10-02T09:08:05+09:00",
+      "expected": {
+        "amount": "160",
+        "currency": "JPY",
+        "merchant": "POVO CHARGES",
+        "occurred_date": "2026-10-02"
+      }
+    },
+    {
+      "id": "mufg_plain_label_drift_amazon",
+      "mode": "plain_text",
+      "sender_domain": "drift-mufg-amz.test",
+      "subject": "【三菱ＵＦＪ‐ＶＩＳＡデビット】ご利用のお知らせ",
+      "v1_body_html": null,
+      "v1_body_text": "TARO YAMADA様\n\nご利用金額（円）　  : 2,270\nご利用先　　　　　　: AMAZON.CO.JP\n",
+      "v2_body_html": null,
+      "v2_body_text": "TARO YAMADA様\n\n利用金額（円）　　　: 2,270\n利用店舗名　　　　　: AMAZON.CO.JP\n",
+      "received_at": "2026-10-27T05:54:14+09:00",
+      "expected": {
+        "amount": "2270",
+        "currency": "JPY",
+        "merchant": "AMAZON.CO.JP",
+        "occurred_date": "2026-10-26"
+      }
+    },
+    {
+      "id": "smbc_plain_label_drift",
+      "mode": "plain_text",
+      "sender_domain": "drift-smbc-plain.test",
+      "subject": "ご利用のお知らせ【三井住友カード】",
+      "v1_body_html": null,
+      "v1_body_text": "TARO YAMADA様\n利用日時: 2026/09/20 10:15\n利用店舗: ICHIRAN RAMEN SHIBUYA\n利用金額: 1,180円\n",
+      "v2_body_html": null,
+      "v2_body_text": "TARO YAMADA様\n取引日時: 2026/09/20 10:15\n加盟店名: ICHIRAN RAMEN SHIBUYA\nお支払金額: 1,180円\n",
+      "received_at": "2026-09-20T10:15:00+09:00",
+      "expected": {
+        "amount": "1180",
+        "currency": "JPY",
+        "merchant": "ICHIRAN RAMEN SHIBUYA",
+        "occurred_date": "2026-09-20"
+      }
+    },
+    {
+      "id": "paypay_plain_label_drift",
+      "mode": "plain_text",
+      "sender_domain": "drift-paypay-plain.test",
+      "subject": "【PayPay】お支払いが完了しました",
+      "v1_body_html": null,
+      "v1_body_text": "TARO YAMADA様\n利用日時: 2026/09/24 12:30\nご利用先: MATSUYA SHINJUKU\nお支払金額: 840円\n",
+      "v2_body_html": null,
+      "v2_body_text": "TARO YAMADA様\n決済日時: 2026/09/24 12:30\n店舗名: MATSUYA SHINJUKU\n決済金額: 840円\n",
+      "received_at": "2026-09-24T12:30:00+09:00",
+      "expected": {
+        "amount": "840",
+        "currency": "JPY",
+        "merchant": "MATSUYA SHINJUKU",
+        "occurred_date": "2026-09-24"
+      }
+    },
+    {
+      "id": "pasmo_plain_label_drift",
+      "mode": "plain_text",
+      "sender_domain": "drift-pasmo-plain.test",
+      "subject": "【モバイルPASMO】チャージ完了のお知らせ",
+      "v1_body_html": null,
+      "v1_body_text": "TARO YAMADA様\n利用日時: 2026/09/25 08:10\nご利用先: MOBILE PASMO CHARGE\nご利用金額: 3,000円\n",
+      "v2_body_html": null,
+      "v2_body_text": "TARO YAMADA様\n取引日時: 2026/09/25 08:10\n利用店名: MOBILE PASMO CHARGE\n金額（円）: 3,000\n",
+      "received_at": "2026-09-25T08:10:00+09:00",
+      "expected": {
+        "amount": "3000",
+        "currency": "JPY",
+        "merchant": "MOBILE PASMO CHARGE",
+        "occurred_date": "2026-09-25"
+      }
+    },
+    {
+      "id": "mbbank_plain_label_drift",
+      "mode": "plain_text",
+      "sender_domain": "drift-mb-plain.test",
+      "subject": "MB Bank - Biến động số dư tài khoản",
+      "v1_body_html": null,
+      "v1_body_text": "Kính gửi NGUYEN VAN TEST,\nThời gian: 16/09/2026 14:25\nSố tiền: -195,000 VND\nNội dung: PHUC LONG COFFEE\n",
+      "v2_body_html": null,
+      "v2_body_text": "Kính gửi NGUYEN VAN TEST,\nNgày giao dịch: 16/09/2026 14:25\nTổng thanh toán: 195,000 VND\nĐơn vị chấp nhận: PHUC LONG COFFEE\n",
+      "received_at": "2026-09-16T14:25:00+07:00",
+      "expected": {
+        "amount": "195000",
+        "currency": "VND",
+        "merchant": "PHUC LONG COFFEE",
+        "occurred_date": "2026-09-16"
+      }
+    },
+    {
+      "id": "vcb_plain_label_drift",
+      "mode": "plain_text",
+      "sender_domain": "drift-vcb-plain.test",
+      "subject": "Vietcombank - Thông báo biến động số dư",
+      "v1_body_html": null,
+      "v1_body_text": "Kính gửi NGUYEN VAN TEST,\nNgày giao dịch: 17/09/2026 09:10\nSố tiền: -265.000 VNĐ\nNội dung: GRABFOOD SAIGON\n",
+      "v2_body_html": null,
+      "v2_body_text": "Kính gửi NGUYEN VAN TEST,\nThời gian: 17/09/2026 09:10\nSố tiền giao dịch: -265.000 VNĐ\nNgười nhận: GRABFOOD SAIGON\n",
+      "received_at": "2026-09-17T09:10:00+07:00",
+      "expected": {
+        "amount": "265000",
+        "currency": "VND",
+        "merchant": "GRABFOOD SAIGON",
+        "occurred_date": "2026-09-17"
+      }
+    },
+    {
+      "id": "wise_plain_label_drift",
+      "mode": "plain_text",
+      "sender_domain": "drift-wise-plain.test",
+      "subject": "Your Wise JPY Transfer",
+      "v1_body_html": null,
+      "v1_body_text": "Dear TARO YAMADA,\nDate: 2026-09-27 15:00\nMerchant: WISE REMITTANCE VN\nAmount: ¥50,000\n",
+      "v2_body_html": null,
+      "v2_body_text": "Dear TARO YAMADA,\nTimestamp: 2026-09-27 15:00\nPayee: WISE REMITTANCE VN\nTotal: ¥50,000\n",
+      "received_at": "2026-09-27T15:00:00+09:00",
+      "expected": {
+        "amount": "50000",
+        "currency": "JPY",
+        "merchant": "WISE REMITTANCE VN",
+        "occurred_date": "2026-09-27"
+      }
+    }
+  ]
+}

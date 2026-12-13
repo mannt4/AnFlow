@@ -1,0 +1,22 @@
+{
+  "fixture_id": "paypay_card_02",
+  "split": "public_ci",
+  "eml_file": "paypay_card_02.eml",
+  "sender": "info@paypay-card.co.jp",
+  "sender_domain": "paypay-card.co.jp",
+  "subject": "【PayPayカード】ご利用速報のお知らせ",
+  "received_at": "2026-09-11T18:40:00+09:00",
+  "content_type": "multipart/alternative",
+  "has_html": true,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "3990",
+      "currency": "JPY",
+      "merchant": "UNIQLO GINZA",
+      "occurred_date": "2026-09-11"
+    }
+  ],
+  "pii_assertion_passed": true
+}

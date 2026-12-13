@@ -1,0 +1,30 @@
+Content-Type: multipart/alternative;
+ boundary="===============1911442698668716132=="
+MIME-Version: 1.0
+From: =?utf-8?q?Techcombank?= <alerts@techcombank.com.vn>
+To: test.user@example.invalid
+Subject: 
+ =?utf-8?b?VGVjaGNvbWJhbmsgLSBUaMO0bmcgYsOhbyBnaWFvIGThu4tjaCB0w6BpIGtobw==?=
+ =?utf-8?b?4bqjbg==?=
+Date: Tue, 15 Sep 2026 10:00:00 +0700
+Message-ID: <techcombank_01@techcombank.com.vn>
+
+--===============1911442698668716132==
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+S8OtbmggZ+G7rWkgTkdVWUVOIFZBTiBURVNULApUaOG7nWkgZ2lhbjogMTUvMDkvMjAyNiAxMDow
+MApT4buRIHRp4buBbjogLTQ1MCwwMDAgVk5ECk7hu5lpIGR1bmc6IENJUkNMRSBLIFFVQU4gMQo=
+
+--===============1911442698668716132==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PGRpdiBjbGFzcz0ndGNiLWNhcmQnPjxzcGFuIGNsYXNzPSd0Y2ItZHQnPjE1
+LzA5LzIwMjYgMTA6MDA8L3NwYW4+PHNwYW4gY2xhc3M9J3RjYi1hbXQnPi00NTAsMDAwIFZORDwv
+c3Bhbj48c3BhbiBjbGFzcz0ndGNiLW1lcmNoJz5DSVJDTEUgSyBRVUFOIDE8L3NwYW4+PC9kaXY+
+PC9ib2R5PjwvaHRtbD4=
+
+--===============1911442698668716132==--

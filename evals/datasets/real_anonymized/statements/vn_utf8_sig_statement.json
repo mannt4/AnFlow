@@ -1,0 +1,29 @@
+{
+  "fixture_id": "vn_utf8_sig_statement",
+  "file": "vn_utf8_sig_statement.csv",
+  "encoding": "utf-8-sig",
+  "currency_hint": "VND",
+  "expected_transactions": [
+    {
+      "occurred_date": "2026-09-10",
+      "merchant": "HIGHLANDS COFFEE Q1",
+      "amount": "85000",
+      "currency": "VND",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-09-11",
+      "merchant": "GRABFOOD SAIGON",
+      "amount": "245000",
+      "currency": "VND",
+      "tx_type": "expense"
+    },
+    {
+      "occurred_date": "2026-09-12",
+      "merchant": "TIEN LUONG THANG 9",
+      "amount": "28000000",
+      "currency": "VND",
+      "tx_type": "income"
+    }
+  ]
+}

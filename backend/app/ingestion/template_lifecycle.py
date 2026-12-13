@@ -84,10 +84,11 @@ class TemplateLifecycleManager:
         sanitized_body_text: str,
         framed_body_text: str,
         sanitized_body_html: str | None,
+        received_at: datetime | None = None,
     ) -> tuple[ExtractedTransactionBatch, ExtractionTelemetry]:
         """Run full self-healing extraction lifecycle for a sanitized email."""
         start = time.perf_counter()
-        dom_hash = compute_dom_structure_hash(sanitized_body_html or "")
+        dom_hash = compute_dom_structure_hash(sanitized_body_html or "", sanitized_body_text)
 
         candidates = await self._find_matching_templates(
             session=template_session,
@@ -105,6 +106,7 @@ class TemplateLifecycleManager:
                     subject=sanitized_subject,
                     body_html=sanitized_body_html,
                     body_text=sanitized_body_text,
+                    received_at=received_at,
                 )
                 active_tpl.hit_count += 1
                 active_tpl.updated_at = datetime.now(UTC)
@@ -120,8 +122,8 @@ class TemplateLifecycleManager:
                     template_event="active_hit",
                 )
             except (TemplateExecutionError, Exception) as drift_err:
-                # Bank HTML drift detected! Immediately degrade active template,
-                # seamlessly fall back to Tier 2 LLM, and synthesize v+1 candidate.
+                # Bank HTML or text/plain label drift detected! Immediately degrade active
+                # template, fall back seamlessly to Tier 2 LLM, and synthesize v+1 candidate.
                 logger.warning(
                     "Active template drift detected (domain=%s, template_id=%s, v=%d): %s",
                     sender_domain,
@@ -139,6 +141,7 @@ class TemplateLifecycleManager:
                     sanitized_subject=sanitized_subject,
                     framed_body_text=framed_body_text,
                     sanitized_body_html=sanitized_body_html,
+                    received_at=received_at,
                     tier=ModelTier.TIER_2_REASONING,
                 )
 
@@ -150,6 +153,7 @@ class TemplateLifecycleManager:
                     body_text=sanitized_body_text,
                     dom_hash=dom_hash,
                     seed_batch=llm_batch,
+                    received_at=received_at,
                 )
                 latency_ms = int((time.perf_counter() - start) * 1000)
                 return llm_batch, ExtractionTelemetry(
@@ -164,7 +168,7 @@ class TemplateLifecycleManager:
                     trace_id=llm_res.trace_id,
                 )
 
-        # 2. Check for a SHADOW or CANDIDATE template matching the current DOM structure
+        # 2. Check for a SHADOW or CANDIDATE template matching the current structure hash
         shadow_tpl = self._pick_best(
             candidates, status="shadow", dom_hash=dom_hash, require_dom=True
         )
@@ -184,6 +188,7 @@ class TemplateLifecycleManager:
                 sanitized_body_html=sanitized_body_html,
                 dom_hash=dom_hash,
                 start_time=start,
+                received_at=received_at,
             )
 
         # 3. Unseen format -> Tier 1 LLM extract + synthesize new candidate template
@@ -192,6 +197,7 @@ class TemplateLifecycleManager:
             sanitized_subject=sanitized_subject,
             framed_body_text=framed_body_text,
             sanitized_body_html=sanitized_body_html,
+            received_at=received_at,
             tier=ModelTier.TIER_1_MULTIMODAL,
         )
 
@@ -203,6 +209,7 @@ class TemplateLifecycleManager:
             body_text=sanitized_body_text,
             dom_hash=dom_hash,
             seed_batch=llm_batch,
+            received_at=received_at,
         )
 
         latency_ms = int((time.perf_counter() - start) * 1000)
@@ -230,6 +237,7 @@ class TemplateLifecycleManager:
         sanitized_body_html: str | None,
         dom_hash: str,
         start_time: float,
+        received_at: datetime | None = None,
     ) -> tuple[ExtractedTransactionBatch, ExtractionTelemetry]:
         """Run declarative template and LLM in parallel; promote to `active` upon 100% agreement."""
 
@@ -241,6 +249,7 @@ class TemplateLifecycleManager:
                     subject=sanitized_subject,
                     body_html=sanitized_body_html,
                     body_text=sanitized_body_text,
+                    received_at=received_at,
                 )
             except Exception:
                 return None
@@ -252,6 +261,7 @@ class TemplateLifecycleManager:
                 sanitized_subject=sanitized_subject,
                 framed_body_text=framed_body_text,
                 sanitized_body_html=sanitized_body_html,
+                received_at=received_at,
                 tier=ModelTier.TIER_1_MULTIMODAL,
             ),
         )
@@ -297,6 +307,7 @@ class TemplateLifecycleManager:
             body_text=sanitized_body_text,
             dom_hash=dom_hash,
             seed_batch=llm_batch,
+            received_at=received_at,
         )
         latency_ms = int((time.perf_counter() - start_time) * 1000)
         return llm_batch, ExtractionTelemetry(
@@ -368,8 +379,11 @@ class TemplateLifecycleManager:
         body_text: str,
         dom_hash: str,
         seed_batch: ExtractedTransactionBatch,
+        received_at: datetime | None = None,
     ) -> ParserTemplate | None:
-        if not body_html or not seed_batch.items:
+        has_html = bool(body_html and body_html.strip())
+        has_text = bool(body_text and body_text.strip())
+        if (not has_html and not has_text) or not seed_batch.items:
             return None
 
         spec = await self._synthesizer.synthesize(
@@ -379,6 +393,7 @@ class TemplateLifecycleManager:
             body_text=body_text,
             dom_structure_hash=dom_hash,
             seed_batch=seed_batch,
+            received_at=received_at,
         )
         if spec is None:
             return None

@@ -1,0 +1,16 @@
+{
+  "fixture_id": "proton_forwarding_verify",
+  "split": "public_ci",
+  "eml_file": "proton_forwarding_verify.eml",
+  "sender": "no-reply@notify.proton.me",
+  "sender_domain": "notify.proton.me",
+  "subject": "Proton Mail Forwarding Confirmation",
+  "received_at": "2026-09-22T09:15:00+00:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "gmail_verify",
+  "expected_transactions": [],
+  "pii_assertion_passed": true,
+  "expected_verify_code": "00000000",
+  "expected_verify_url": "https://account.proton.me/mail/forward-confirm-xyz987"
+}

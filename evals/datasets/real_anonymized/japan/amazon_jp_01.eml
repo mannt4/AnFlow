@@ -1,0 +1,28 @@
+Content-Type: multipart/alternative;
+ boundary="===============8305653120608419146=="
+MIME-Version: 1.0
+From: =?utf-8?q?Amazon=2Eco=2Ejp?= <auto-confirm@amazon.co.jp>
+To: test.user@example.invalid
+Subject: =?utf-8?b?QW1hem9uLmNvLmpwIOOBlOazqOaWh+OBrueiuuiqjQ==?=
+Date: Sat, 26 Sep 2026 21:05:00 +0900
+Message-ID: <amazon_jp_01@amazon.co.jp>
+
+--===============8305653120608419146==
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+VEFSTyBZQU1BREHmp5gK5rOo5paH5pelOiAyMDI2LzA5LzI2IDIxOjA1CuOBlOWIqeeUqOWFiDog
+QU1BWk9OIENPIEpQIFVTQi1DIEhVQgrjgZToq4vmsYLph5HpoY06IMKlMyw0ODAK
+
+--===============8305653120608419146==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PGRpdiBpZD0nYW16LW9yZGVyJz48c3BhbiBjbGFzcz0nb3JkLWRhdGUnPjIw
+MjYvMDkvMjYgMjE6MDU8L3NwYW4+PHNwYW4gY2xhc3M9J29yZC1tZXJjaCc+QU1BWk9OIENPIEpQ
+IFVTQi1DIEhVQjwvc3Bhbj48c3BhbiBjbGFzcz0nb3JkLXRvdGFsJz7CpTMsNDgwPC9zcGFuPjwv
+ZGl2PjwvYm9keT48L2h0bWw+
+
+--===============8305653120608419146==--

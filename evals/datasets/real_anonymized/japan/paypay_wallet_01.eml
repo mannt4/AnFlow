@@ -1,0 +1,28 @@
+Content-Type: multipart/alternative;
+ boundary="===============4694297788792597004=="
+MIME-Version: 1.0
+From: =?utf-8?q?PayPay?= <no-reply@paypay-corp.co.jp>
+To: test.user@example.invalid
+Subject: 
+ =?utf-8?b?44CQUGF5UGF544CR44GK5pSv5omV44GE44GM5a6M5LqG44GX44G+44GX44Gf?=
+Date: Thu, 24 Sep 2026 12:30:00 +0900
+Message-ID: <paypay_wallet_01@paypay-corp.co.jp>
+
+--===============4694297788792597004==
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+VEFSTyBZQU1BREHmp5gK5Yip55So5pel5pmCOiAyMDI2LzA5LzI0IDEyOjMwCuOBlOWIqeeUqOWF
+iDogTUFUU1VZQSBTSElOSlVLVQrjgYrmlK/miZXph5HpoY06IDg0MOWGhgo=
+
+--===============4694297788792597004==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PGRpdiBjbGFzcz0ncGF5cGF5LXJlY2VpcHQnPjxwIGNsYXNzPSdkdCc+MjAy
+Ni8wOS8yNCAxMjozMDwvcD48cCBjbGFzcz0nc2hvcCc+TUFUU1VZQSBTSElOSlVLVTwvcD48cCBj
+bGFzcz0nYW10Jz44NDDlhoY8L3A+PC9kaXY+PC9ib2R5PjwvaHRtbD4=
+
+--===============4694297788792597004==--

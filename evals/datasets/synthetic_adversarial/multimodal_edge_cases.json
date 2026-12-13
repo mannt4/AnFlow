@@ -1,0 +1,917 @@
+{
+  "version": "1.0",
+  "count": 36,
+  "cases": [
+    {
+      "id": "mm_batch_paypay_8rows",
+      "channel": "batch_screenshot",
+      "source_hint": "PayPay",
+      "expected_items": [
+        {
+          "merchant": "7-Eleven Shibuya",
+          "amount": "680",
+          "currency": "JPY",
+          "occurred_at": "2026-09-10T08:15:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Ichiran Ramen",
+          "amount": "1250",
+          "currency": "JPY",
+          "occurred_at": "2026-09-10T12:30:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Matsuya Shinjuku",
+          "amount": "840",
+          "currency": "JPY",
+          "occurred_at": "2026-09-10T19:20:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Lawson Meguro",
+          "amount": "520",
+          "currency": "JPY",
+          "occurred_at": "2026-09-11T09:05:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Starbucks Shibuya",
+          "amount": "650",
+          "currency": "JPY",
+          "occurred_at": "2026-09-11T15:10:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Daiso Harajuku",
+          "amount": "440",
+          "currency": "JPY",
+          "occurred_at": "2026-09-12T14:00:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "FamilyMart Ebisu",
+          "amount": "710",
+          "currency": "JPY",
+          "occurred_at": "2026-09-12T21:40:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Sukiya Meguro",
+          "amount": "690",
+          "currency": "JPY",
+          "occurred_at": "2026-09-13T12:05:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_batch_pasmo_6rows",
+      "channel": "batch_screenshot",
+      "source_hint": "Mobile PASMO",
+      "expected_items": [
+        {
+          "merchant": "JR Shibuya -> Shinjuku",
+          "amount": "167",
+          "currency": "JPY",
+          "occurred_at": "2026-09-10T08:40:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Tokyo Metro Ginza",
+          "amount": "178",
+          "currency": "JPY",
+          "occurred_at": "2026-09-10T18:20:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Mobile PASMO Charge",
+          "amount": "3000",
+          "currency": "JPY",
+          "occurred_at": "2026-09-11T07:55:00+09:00",
+          "tx_type": "transfer"
+        },
+        {
+          "merchant": "Tokyu Toyoko Line",
+          "amount": "220",
+          "currency": "JPY",
+          "occurred_at": "2026-09-11T09:10:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "NewDays Kiosk",
+          "amount": "320",
+          "currency": "JPY",
+          "occurred_at": "2026-09-12T08:30:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Vending Machine JR",
+          "amount": "150",
+          "currency": "JPY",
+          "occurred_at": "2026-09-12T17:45:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_batch_suica_5rows",
+      "channel": "batch_screenshot",
+      "source_hint": "Mobile Suica",
+      "expected_items": [
+        {
+          "merchant": "JR Yamanote Line",
+          "amount": "208",
+          "currency": "JPY",
+          "occurred_at": "2026-09-13T09:00:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Yamanote Return",
+          "amount": "208",
+          "currency": "JPY",
+          "occurred_at": "2026-09-13T19:00:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Mobile Suica Charge",
+          "amount": "5000",
+          "currency": "JPY",
+          "occurred_at": "2026-09-14T08:00:00+09:00",
+          "tx_type": "transfer"
+        },
+        {
+          "merchant": "Beck's Coffee JR",
+          "amount": "490",
+          "currency": "JPY",
+          "occurred_at": "2026-09-14T08:25:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "7-Eleven Station",
+          "amount": "610",
+          "currency": "JPY",
+          "occurred_at": "2026-09-14T18:50:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_batch_vcb_8rows",
+      "channel": "batch_screenshot",
+      "source_hint": "Vietcombank",
+      "expected_items": [
+        {
+          "merchant": "Highlands Coffee Q1",
+          "amount": "75000",
+          "currency": "VND",
+          "occurred_at": "2026-09-10T08:30:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "GrabFood Saigon",
+          "amount": "215000",
+          "currency": "VND",
+          "occurred_at": "2026-09-10T12:15:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Circle K Nguyen Hue",
+          "amount": "95000",
+          "currency": "VND",
+          "occurred_at": "2026-09-10T20:00:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Shopee Vietnam",
+          "amount": "540000",
+          "currency": "VND",
+          "occurred_at": "2026-09-11T15:30:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Phuc Long Coffee",
+          "amount": "65000",
+          "currency": "VND",
+          "occurred_at": "2026-09-12T09:10:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "GrabCar Q3",
+          "amount": "110000",
+          "currency": "VND",
+          "occurred_at": "2026-09-12T18:40:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "WinMart Saigon",
+          "amount": "430000",
+          "currency": "VND",
+          "occurred_at": "2026-09-13T17:20:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Gui Me Saigon",
+          "amount": "5000000",
+          "currency": "VND",
+          "occurred_at": "2026-09-14T10:00:00+07:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_batch_momo_6rows",
+      "channel": "batch_screenshot",
+      "source_hint": "MoMo",
+      "expected_items": [
+        {
+          "merchant": "Bach Hoa Xanh",
+          "amount": "280000",
+          "currency": "VND",
+          "occurred_at": "2026-09-15T10:00:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "The Coffee House",
+          "amount": "69000",
+          "currency": "VND",
+          "occurred_at": "2026-09-15T14:30:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "CGV Cinemas VN",
+          "amount": "220000",
+          "currency": "VND",
+          "occurred_at": "2026-09-16T19:00:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Tien Dien EVN",
+          "amount": "890000",
+          "currency": "VND",
+          "occurred_at": "2026-09-17T09:00:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "GrabBike Q1",
+          "amount": "42000",
+          "currency": "VND",
+          "occurred_at": "2026-09-17T18:10:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Pho Bo Pasteur",
+          "amount": "85000",
+          "currency": "VND",
+          "occurred_at": "2026-09-18T12:00:00+07:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_batch_tcb_4rows",
+      "channel": "batch_screenshot",
+      "source_hint": "Techcombank",
+      "expected_items": [
+        {
+          "merchant": "FPT Telecom",
+          "amount": "290000",
+          "currency": "VND",
+          "occurred_at": "2026-09-15T08:00:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Tiki Trading",
+          "amount": "650000",
+          "currency": "VND",
+          "occurred_at": "2026-09-16T11:30:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Katinat Coffee",
+          "amount": "72000",
+          "currency": "VND",
+          "occurred_at": "2026-09-17T16:00:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Lazada Vietnam",
+          "amount": "390000",
+          "currency": "VND",
+          "occurred_at": "2026-09-18T21:00:00+07:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_batch_mbbank_4rows",
+      "channel": "batch_screenshot",
+      "source_hint": "MB Bank",
+      "expected_items": [
+        {
+          "merchant": "Viettel 4G",
+          "amount": "120000",
+          "currency": "VND",
+          "occurred_at": "2026-09-19T09:00:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "GS25 Vietnam",
+          "amount": "68000",
+          "currency": "VND",
+          "occurred_at": "2026-09-19T17:30:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Pizza 4Ps Saigon",
+          "amount": "680000",
+          "currency": "VND",
+          "occurred_at": "2026-09-20T19:30:00+07:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Salary Bonus MB",
+          "amount": "12000000",
+          "currency": "VND",
+          "occurred_at": "2026-09-21T09:00:00+07:00",
+          "tx_type": "income"
+        }
+      ]
+    },
+    {
+      "id": "mm_batch_paypay_card_4rows",
+      "channel": "batch_screenshot",
+      "source_hint": "PayPay Card",
+      "expected_items": [
+        {
+          "merchant": "Uniqlo Shibuya",
+          "amount": "5990",
+          "currency": "JPY",
+          "occurred_at": "2026-09-19T14:00:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Bic Camera",
+          "amount": "12800",
+          "currency": "JPY",
+          "occurred_at": "2026-09-20T16:15:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Amazon.co.jp",
+          "amount": "2980",
+          "currency": "JPY",
+          "occurred_at": "2026-09-21T21:00:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Netflix Japan",
+          "amount": "1490",
+          "currency": "JPY",
+          "occurred_at": "2026-09-22T03:00:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_batch_apple_wallet_3rows",
+      "channel": "batch_screenshot",
+      "source_hint": "Apple Wallet",
+      "expected_items": [
+        {
+          "merchant": "Apple iCloud+",
+          "amount": "400",
+          "currency": "JPY",
+          "occurred_at": "2026-09-20T05:00:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Claude Pro",
+          "amount": "20.00",
+          "currency": "USD",
+          "occurred_at": "2026-09-21T06:00:00+00:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Spotify Japan",
+          "amount": "980",
+          "currency": "JPY",
+          "occurred_at": "2026-09-22T07:00:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_batch_paypay_konbini_4rows",
+      "channel": "batch_screenshot",
+      "source_hint": "PayPay",
+      "expected_items": [
+        {
+          "merchant": "7-Eleven Ebisu",
+          "amount": "540",
+          "currency": "JPY",
+          "occurred_at": "2026-09-23T08:20:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "Lawson Roppongi",
+          "amount": "480",
+          "currency": "JPY",
+          "occurred_at": "2026-09-23T13:15:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "FamilyMart Akasaka",
+          "amount": "620",
+          "currency": "JPY",
+          "occurred_at": "2026-09-24T09:10:00+09:00",
+          "tx_type": "expense"
+        },
+        {
+          "merchant": "MiniStop Shibuya",
+          "amount": "390",
+          "currency": "JPY",
+          "occurred_at": "2026-09-24T17:45:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_receipt_7eleven_jp",
+      "channel": "receipt_photo",
+      "expected_items": [
+        {
+          "merchant": "7-Eleven Shibuya",
+          "amount": "780",
+          "currency": "JPY",
+          "occurred_at": "2026-09-10T08:20:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_receipt_aeon_jp",
+      "channel": "receipt_photo",
+      "expected_items": [
+        {
+          "merchant": "AEON Supermarket Meguro",
+          "amount": "4650",
+          "currency": "JPY",
+          "occurred_at": "2026-09-11T18:10:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_receipt_lawson_jp",
+      "channel": "receipt_photo",
+      "expected_items": [
+        {
+          "merchant": "Lawson Roppongi",
+          "amount": "620",
+          "currency": "JPY",
+          "occurred_at": "2026-09-12T09:30:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_receipt_donki_jp",
+      "channel": "receipt_photo",
+      "expected_items": [
+        {
+          "merchant": "Don Quijote Shibuya",
+          "amount": "4280",
+          "currency": "JPY",
+          "occurred_at": "2026-09-13T21:15:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_receipt_matsuya_jp",
+      "channel": "receipt_photo",
+      "expected_items": [
+        {
+          "merchant": "Matsuya Shinjuku",
+          "amount": "890",
+          "currency": "JPY",
+          "occurred_at": "2026-09-14T12:40:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_receipt_life_jp",
+      "channel": "receipt_photo",
+      "expected_items": [
+        {
+          "merchant": "Life Supermarket Meguro",
+          "amount": "3840",
+          "currency": "JPY",
+          "occurred_at": "2026-09-15T19:00:00+09:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_receipt_highlands_vn",
+      "channel": "receipt_photo",
+      "expected_items": [
+        {
+          "merchant": "Highlands Coffee District 1",
+          "amount": "115000",
+          "currency": "VND",
+          "occurred_at": "2026-09-16T09:15:00+07:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_receipt_phothin_vn",
+      "channel": "receipt_photo",
+      "expected_items": [
+        {
+          "merchant": "Pho Thin Lo Duc Q1",
+          "amount": "150000",
+          "currency": "VND",
+          "occurred_at": "2026-09-17T12:20:00+07:00",
+          "tx_type": "expense"
+        }
+      ]
+    },
+    {
+      "id": "mm_voice_vn_jp_multi_01",
+      "channel": "voice",
+      "transcript": "trưa ăn ramen 1100 yên, chuyển mẹ 5 triệu",
+      "expected_items": [
+        {
+          "amount": "1100",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "ramen",
+            "ăn"
+          ]
+        },
+        {
+          "amount": "5000000",
+          "currency": "VND",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "mẹ",
+            "chuyển"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_voice_vn_jp_multi_02",
+      "channel": "voice",
+      "transcript": "mua đồ 7-Eleven 680 yên và nạp PASMO 3000 yên",
+      "expected_items": [
+        {
+          "amount": "680",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "7-eleven"
+          ]
+        },
+        {
+          "amount": "3000",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "pasmo"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_voice_en_vn_multi_03",
+      "channel": "voice",
+      "transcript": "coffee Starbucks 580 yen, Grab về nhà 85k",
+      "expected_items": [
+        {
+          "amount": "580",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "starbucks"
+          ]
+        },
+        {
+          "amount": "85000",
+          "currency": "VND",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "grab"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_voice_vn_jp_04",
+      "channel": "voice",
+      "transcript": "ăn phở 75k rồi mua Uniqlo 4990 yên",
+      "expected_items": [
+        {
+          "amount": "75000",
+          "currency": "VND",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "phở"
+          ]
+        },
+        {
+          "amount": "4990",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "uniqlo"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_voice_jp_05",
+      "channel": "voice",
+      "transcript": "ローソンでカフェラテ 240円、松屋で牛めし 650円",
+      "expected_items": [
+        {
+          "amount": "240",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "ローソン",
+            "カフェ"
+          ]
+        },
+        {
+          "amount": "650",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "松屋",
+            "牛めし"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_voice_vn_06",
+      "channel": "voice",
+      "transcript": "uống Highlands Coffee 65 nghìn và mua Shopee 450k",
+      "expected_items": [
+        {
+          "amount": "65000",
+          "currency": "VND",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "highlands"
+          ]
+        },
+        {
+          "amount": "450000",
+          "currency": "VND",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "shopee"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_voice_en_usd_jpy_07",
+      "channel": "voice",
+      "transcript": "paid Claude Pro 20 USD and lunch Sukiya 980 yen",
+      "expected_items": [
+        {
+          "amount": "20",
+          "currency": "USD",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "claude"
+          ]
+        },
+        {
+          "amount": "980",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "sukiya"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_voice_vn_refund_08",
+      "channel": "voice",
+      "transcript": "hoàn tiền Amazon 3480 yên",
+      "expected_items": [
+        {
+          "amount": "3480",
+          "currency": "JPY",
+          "tx_type": "refund",
+          "merchant_keywords": [
+            "amazon"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_voice_vn_tr_decimal_09",
+      "channel": "voice",
+      "transcript": "chuyển tiền nhà 8.5 triệu và ăn cơm trưa 55k",
+      "expected_items": [
+        {
+          "amount": "8500000",
+          "currency": "VND",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "nhà",
+            "chuyển"
+          ]
+        },
+        {
+          "amount": "55000",
+          "currency": "VND",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "cơm"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_voice_jp_en_10",
+      "channel": "voice",
+      "transcript": "AEON groceries 4200 yen and FamilyMart 520 yen",
+      "expected_items": [
+        {
+          "amount": "4200",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "aeon"
+          ]
+        },
+        {
+          "amount": "520",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "familymart"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_qtext_multi_01",
+      "channel": "quick_text",
+      "text": "ramen Ichiran 1250 yen, gửi mẹ 3tr",
+      "expected_items": [
+        {
+          "amount": "1250",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "ichiran",
+            "ramen"
+          ]
+        },
+        {
+          "amount": "3000000",
+          "currency": "VND",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "mẹ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_qtext_multi_02",
+      "channel": "quick_text",
+      "text": "Netflix 1490 JPY, GitHub Copilot $10",
+      "expected_items": [
+        {
+          "amount": "1490",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "netflix"
+          ]
+        },
+        {
+          "amount": "10",
+          "currency": "USD",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "github"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_qtext_vn_03",
+      "channel": "quick_text",
+      "text": "Phở Bò Pasteur 65k, trà sữa 55k",
+      "expected_items": [
+        {
+          "amount": "65000",
+          "currency": "VND",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "phở"
+          ]
+        },
+        {
+          "amount": "55000",
+          "currency": "VND",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "trà"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_qtext_jp_04",
+      "channel": "quick_text",
+      "text": "セブンイレブン 720円",
+      "expected_items": [
+        {
+          "amount": "720",
+          "currency": "JPY",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "セブン"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_qtext_income_05",
+      "channel": "quick_text",
+      "text": "salary Tokyo Tech 340,000 JPY",
+      "expected_items": [
+        {
+          "amount": "340000",
+          "currency": "JPY",
+          "tx_type": "income",
+          "merchant_keywords": [
+            "tokyo",
+            "salary"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_qtext_refund_06",
+      "channel": "quick_text",
+      "text": "refund Uniqlo 2990 JPY",
+      "expected_items": [
+        {
+          "amount": "2990",
+          "currency": "JPY",
+          "tx_type": "refund",
+          "merchant_keywords": [
+            "uniqlo"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_qtext_usd_07",
+      "channel": "quick_text",
+      "text": "OpenAI API $25.50",
+      "expected_items": [
+        {
+          "amount": "25.50",
+          "currency": "USD",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "openai"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mm_qtext_vnd_dot_08",
+      "channel": "quick_text",
+      "text": "GrabFood 185.000 VNĐ",
+      "expected_items": [
+        {
+          "amount": "185000",
+          "currency": "VND",
+          "tx_type": "expense",
+          "merchant_keywords": [
+            "grabfood"
+          ]
+        }
+      ]
+    }
+  ]
+}

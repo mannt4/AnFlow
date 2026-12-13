@@ -545,16 +545,32 @@ async def update_transaction(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found"
             )
-        if payload.account_id is not None:
+        edited_fields: list[str] = []
+        if payload.account_id is not None and payload.account_id != tx.account_id:
             tx.account_id = payload.account_id
-        if payload.tx_type is not None:
+            edited_fields.append("account_id")
+        if payload.tx_type is not None and payload.tx_type != tx.tx_type:
             tx.tx_type = payload.tx_type
-        if payload.category_id is not None:
+            edited_fields.append("tx_type")
+        if payload.category_id is not None and payload.category_id != tx.category_id:
             tx.category_id = payload.category_id
-        if payload.merchant_normalized is not None:
+            edited_fields.append("category_id")
+        if (
+            payload.merchant_normalized is not None
+            and payload.merchant_normalized != tx.merchant_normalized
+        ):
             tx.merchant_normalized = payload.merchant_normalized
+            edited_fields.append("merchant_normalized")
         if payload.status is not None:
             tx.status = payload.status
+        if edited_fields:
+            meta = dict(tx.metadata_json or {})
+            meta["user_edited"] = True
+            meta["user_edited_fields"] = sorted(
+                set([*meta.get("user_edited_fields", []), *edited_fields])
+            )
+            meta["user_edited_at"] = datetime.now(UTC).isoformat()
+            tx.metadata_json = meta
         await session.flush()
 
         cat_slug: str | None = None

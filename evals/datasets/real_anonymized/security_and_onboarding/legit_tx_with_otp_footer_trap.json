@@ -1,0 +1,22 @@
+{
+  "fixture_id": "legit_tx_with_otp_footer_trap",
+  "split": "public_ci",
+  "eml_file": "legit_tx_with_otp_footer_trap.eml",
+  "sender": "alerts@rakuten-card.co.jp",
+  "sender_domain": "rakuten-card.co.jp",
+  "subject": "【楽天カード】カード利用のお知らせ",
+  "received_at": "2026-09-21T12:00:00+09:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "2980",
+      "currency": "JPY",
+      "merchant": "DON QUIJOTE SHIBUYA",
+      "occurred_date": "2026-09-21"
+    }
+  ],
+  "pii_assertion_passed": true
+}

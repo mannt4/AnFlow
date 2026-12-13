@@ -13,6 +13,7 @@ export interface ParsedInboundEmail {
   bodyText: string;
   bodyHtml: string | null;
   messageId: string | null;
+  receivedAt: string | null;
 }
 
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024; // 5 MiB
@@ -80,6 +81,13 @@ export async function parseMimeEmail(
   const rawHtml = parsed.html ? parsed.html.slice(0, MAX_HTML_CHARS) : null;
   const rawMsgId = (parsed.messageId ?? fallbackMessageId ?? "").trim();
   const messageId = rawMsgId ? rawMsgId.slice(0, 255) : null;
+  let receivedAt: string | null = null;
+  if (parsed.date) {
+    const dt = new Date(parsed.date);
+    if (!Number.isNaN(dt.getTime())) {
+      receivedAt = dt.toISOString();
+    }
+  }
 
   return {
     sender,
@@ -87,5 +95,6 @@ export async function parseMimeEmail(
     bodyText,
     bodyHtml: rawHtml,
     messageId,
+    receivedAt,
   };
 }

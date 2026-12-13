@@ -1,0 +1,22 @@
+{
+  "fixture_id": "vietcombank_03",
+  "split": "public_ci",
+  "eml_file": "vietcombank_03.eml",
+  "sender": "VCBDigibank@vietcombank.com.vn",
+  "sender_domain": "vietcombank.com.vn",
+  "subject": "Vietcombank - Thông báo biến động số dư",
+  "received_at": "2026-09-12T18:45:00+07:00",
+  "content_type": "multipart/alternative",
+  "has_html": true,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "620000",
+      "currency": "VND",
+      "merchant": "SHOPEE VIETNAM",
+      "occurred_date": "2026-09-12"
+    }
+  ],
+  "pii_assertion_passed": true
+}

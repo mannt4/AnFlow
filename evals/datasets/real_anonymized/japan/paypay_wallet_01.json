@@ -1,0 +1,22 @@
+{
+  "fixture_id": "paypay_wallet_01",
+  "split": "public_ci",
+  "eml_file": "paypay_wallet_01.eml",
+  "sender": "no-reply@paypay-corp.co.jp",
+  "sender_domain": "paypay-corp.co.jp",
+  "subject": "【PayPay】お支払いが完了しました",
+  "received_at": "2026-09-24T12:30:00+09:00",
+  "content_type": "multipart/alternative",
+  "has_html": true,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "840",
+      "currency": "JPY",
+      "merchant": "MATSUYA SHINJUKU",
+      "occurred_date": "2026-09-24"
+    }
+  ],
+  "pii_assertion_passed": true
+}

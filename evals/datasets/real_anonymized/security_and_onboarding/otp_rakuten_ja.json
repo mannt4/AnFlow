@@ -1,0 +1,14 @@
+{
+  "fixture_id": "otp_rakuten_ja",
+  "split": "public_ci",
+  "eml_file": "otp_rakuten_ja.eml",
+  "sender": "security@rakuten-card.co.jp",
+  "sender_domain": "rakuten-card.co.jp",
+  "subject": "【楽天カード】ワンタイムパスワードのご案内",
+  "received_at": "2026-09-21T10:00:00+09:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "dropped_otp",
+  "expected_transactions": [],
+  "pii_assertion_passed": true
+}

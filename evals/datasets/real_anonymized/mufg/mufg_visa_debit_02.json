@@ -1,0 +1,22 @@
+{
+  "fixture_id": "mufg_visa_debit_02",
+  "split": "public_ci",
+  "eml_file": "mufg_visa_debit_02.eml",
+  "sender": "mail@debit.bk.mufg.jp",
+  "sender_domain": "debit.bk.mufg.jp",
+  "subject": "【三菱ＵＦＪ‐ＶＩＳＡデビット】ご利用のお知らせ",
+  "received_at": "2026-10-27T05:54:14+09:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "2270",
+      "currency": "JPY",
+      "merchant": "AMAZON.CO.JP",
+      "occurred_date": "2026-10-27"
+    }
+  ],
+  "pii_assertion_passed": true
+}

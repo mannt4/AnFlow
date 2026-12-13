@@ -1,0 +1,22 @@
+{
+  "fixture_id": "momo_vn_01",
+  "split": "public_ci",
+  "eml_file": "momo_vn_01.eml",
+  "sender": "no-reply@momo.vn",
+  "sender_domain": "momo.vn",
+  "subject": "MoMo - Thanh toán thành công",
+  "received_at": "2026-09-19T11:05:00+07:00",
+  "content_type": "multipart/alternative",
+  "has_html": true,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "320000",
+      "currency": "VND",
+      "merchant": "BACH HOA XANH Q3",
+      "occurred_date": "2026-09-19"
+    }
+  ],
+  "pii_assertion_passed": true
+}

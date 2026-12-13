@@ -1,6 +1,10 @@
 """Pillar 1: Self-Healing Declarative Template Engine & Unified Multimodal Extraction."""
 
-from app.ingestion.dom_fingerprint import compute_dom_structure_hash, extract_sender_domain
+from app.ingestion.dom_fingerprint import (
+    compute_dom_structure_hash,
+    compute_plain_text_structure_hash,
+    extract_sender_domain,
+)
 from app.ingestion.multimodal import MultimodalExtractor
 from app.ingestion.schemas import (
     ExtractedTransactionBatch,
@@ -33,6 +37,7 @@ __all__ = [
     "TxType",
     "batches_agree",
     "compute_dom_structure_hash",
+    "compute_plain_text_structure_hash",
     "execute_template",
     "extract_sender_domain",
 ]

@@ -42,6 +42,9 @@ _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 # Approximate fallback cost table (USD per 1M tokens) when LiteLLM pricing lookup is unavailable
 _FALLBACK_PRICE_PER_1M: dict[str, tuple[Decimal, Decimal]] = {
+    "gemini-3.5-flash-lite": (Decimal("0.10"), Decimal("0.40")),
+    "gemini-3.5-flash": (Decimal("0.15"), Decimal("0.60")),
+    "gemini-3": (Decimal("0.15"), Decimal("0.60")),
     "gemini-2.5-flash": (Decimal("0.15"), Decimal("0.60")),
     "gemini-2.5-pro": (Decimal("1.25"), Decimal("5.00")),
     "gpt-4o-mini": (Decimal("0.15"), Decimal("0.60")),
@@ -95,11 +98,28 @@ class LiteLLMProvider:
         import litellm
 
         start = time.perf_counter()
+        effective_messages = [dict(m) for m in messages]
+        if response_schema is not None:
+            schema_note = (
+                "\n\nReturn ONLY a single valid JSON object matching this exact JSON Schema:\n"
+                f"{json.dumps(response_schema, ensure_ascii=False)}"
+            )
+            if effective_messages and effective_messages[0].get("role") == "system":
+                effective_messages[0]["content"] = (
+                    str(effective_messages[0].get("content") or "") + schema_note
+                )
+            else:
+                effective_messages.insert(
+                    0,
+                    {"role": "system", "content": schema_note.strip()},
+                )
+
         kwargs: dict[str, Any] = {
             "model": model,
-            "messages": messages,
+            "messages": effective_messages,
             "temperature": temperature,
             "timeout": request_timeout_seconds,
+            "drop_params": True,
         }
         resolved_key = self._resolve_api_key(model, api_key)
         resolved_base = self._resolve_api_base(model, api_base)

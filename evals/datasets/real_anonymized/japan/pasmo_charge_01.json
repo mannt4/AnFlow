@@ -1,0 +1,22 @@
+{
+  "fixture_id": "pasmo_charge_01",
+  "split": "public_ci",
+  "eml_file": "pasmo_charge_01.eml",
+  "sender": "info@mobile.pasmo.jp",
+  "sender_domain": "mobile.pasmo.jp",
+  "subject": "【モバイルPASMO】チャージ完了のお知らせ",
+  "received_at": "2026-09-25T08:10:00+09:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "3000",
+      "currency": "JPY",
+      "merchant": "MOBILE PASMO CHARGE",
+      "occurred_date": "2026-09-25"
+    }
+  ],
+  "pii_assertion_passed": true
+}

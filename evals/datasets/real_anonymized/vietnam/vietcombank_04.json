@@ -1,0 +1,22 @@
+{
+  "fixture_id": "vietcombank_04",
+  "split": "public_ci",
+  "eml_file": "vietcombank_04.eml",
+  "sender": "VCBDigibank@vietcombank.com.vn",
+  "sender_domain": "vietcombank.com.vn",
+  "subject": "Vietcombank - Thông báo biến động số dư",
+  "received_at": "2026-09-13T08:20:00+07:00",
+  "content_type": "multipart/alternative",
+  "has_html": true,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "85000",
+      "currency": "VND",
+      "merchant": "PHO THIN LO DUC Q1",
+      "occurred_date": "2026-09-13"
+    }
+  ],
+  "pii_assertion_passed": true
+}

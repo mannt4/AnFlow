@@ -57,6 +57,7 @@ class EmailWebhookPayload(BaseModel):
     body_text: str = Field(default="")
     body_html: str | None = Field(default=None)
     message_id: str | None = Field(default=None, max_length=255)
+    received_at: datetime | None = Field(default=None)
 
 
 class MockEmailPayload(BaseModel):
@@ -69,6 +70,7 @@ class MockEmailPayload(BaseModel):
     body_text: str = Field(default="")
     body_html: str | None = Field(default=None)
     message_id: str | None = Field(default=None, max_length=255)
+    received_at: datetime | None = Field(default=None)
 
 
 def get_ingestion_service(
@@ -204,6 +206,7 @@ async def ingest_email_webhook(
         body_text=payload.body_text,
         body_html=payload.body_html,
         message_id=payload.message_id,
+        received_at=payload.received_at,
     )
 
 
@@ -240,6 +243,7 @@ async def ingest_mock_email(
         body_text=payload.body_text,
         body_html=payload.body_html,
         message_id=payload.message_id,
+        received_at=payload.received_at,
     )
 
 

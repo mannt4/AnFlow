@@ -1,0 +1,22 @@
+{
+  "fixture_id": "smbc_card_02",
+  "split": "public_ci",
+  "eml_file": "smbc_card_02.eml",
+  "sender": "statement@vpass.ne.jp",
+  "sender_domain": "vpass.ne.jp",
+  "subject": "ご利用のお知らせ【三井住友カード】",
+  "received_at": "2026-09-21T15:30:00+09:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "760",
+      "currency": "JPY",
+      "merchant": "FAMILYMART EBISU",
+      "occurred_date": "2026-09-21"
+    }
+  ],
+  "pii_assertion_passed": true
+}

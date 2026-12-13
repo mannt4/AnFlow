@@ -1,0 +1,11 @@
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+From: =?utf-8?q?Wise_Security?= <security@wise.com>
+To: test.user@example.invalid
+Subject: =?utf-8?q?New_sign-in_alert=3A_your_verification_code?=
+Date: Mon, 21 Sep 2026 10:10:00 +0000
+Message-ID: <otp_login_en@wise.com>
+
+RGVhciBUQVJPIFlBTUFEQSwKWW91ciB2ZXJpZmljYXRpb24gY29kZSBpcyAwMDAwMDAgdG8gY29u
+ZmlybSB5b3VyIGxvZ2luLgo=

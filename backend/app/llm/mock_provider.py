@@ -263,6 +263,16 @@ _AMOUNT_PATTERNS: tuple[tuple[str, re.Pattern[str], Decimal], ...] = (
         ),
         Decimal("1"),
     ),
+    # Explicit JPY: labeled yen header (e.g. real MUFG `ご利用金額（円）　  : 1,280`)
+    (
+        "JPY",
+        re.compile(
+            r"(?:ご利用金額|お引落金額|利用金額|お支払金額|ご請求金額|決済金額|振込金額|お振込金額|金額)"
+            r"\s*[（(]\s*円\s*[）)]\s*[:：]\s*([+-]?\d{1,3}(?:,\d{3})+|\d+)",
+            re.IGNORECASE,
+        ),
+        Decimal("1"),
+    ),
     # Explicit JPY: ¥11,500 / 11,500円 / 1100 yên / JPY 11,500
     (
         "JPY",
@@ -304,8 +314,14 @@ _DATE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _MERCHANT_LABEL_RE = re.compile(
-    r"(?:ご利用先|利用店名|加盟店|店舗名|merchant|store|đơn\s+vị\s+chấp\s+nhận|nội\s+dung(?:\s+giao\s+dịch)?|người\s+nhận)"
+    r"(?:ご利用先|利用店名|利用店舗(?:名)?|加盟店(?:名)?|店舗名|振込先|お受取人|摘要|"
+    r"merchant|store|payee|beneficiary|đơn\s+vị\s+chấp\s+nhận|nội\s+dung(?:\s+giao\s+dịch)?|người\s+nhận)"
     r"\s*[:：]\s*([^\n\r<]{2,100})",
+    re.IGNORECASE,
+)
+
+_EMAIL_DATE_HEADER_RE = re.compile(
+    r"Email Date header[^:]*:\s*([0-9T:\-\+Z\.]+)",
     re.IGNORECASE,
 )
 
@@ -330,7 +346,12 @@ def _strip_html_tags(text: str) -> str:
     return text
 
 
-def _parse_date_from_text(text: str, *, tz_name: str = "UTC") -> datetime:
+def _parse_date_from_text(
+    text: str,
+    *,
+    tz_name: str = "UTC",
+    fallback_dt: datetime | None = None,
+) -> datetime:
     tz = ZoneInfo(tz_name)
     for pattern, fmt in _DATE_PATTERNS:
         m = pattern.search(text)
@@ -346,6 +367,12 @@ def _parse_date_from_text(text: str, *, tz_name: str = "UTC") -> datetime:
                 return datetime.strptime(raw, candidate_fmt).replace(tzinfo=tz).astimezone(UTC)
             except ValueError:
                 continue
+    if fallback_dt is not None:
+        return (
+            fallback_dt.replace(tzinfo=UTC)
+            if fallback_dt.tzinfo is None
+            else fallback_dt.astimezone(UTC)
+        )
     return datetime(2026, 3, 15, 12, 0, tzinfo=UTC)
 
 
@@ -438,6 +465,14 @@ def _mock_extract_transactions(prompt_text: str, *, source_channel: str) -> dict
     card_match = _CARD_TOKEN_RE.search(plain)
     account_hint = card_match.group(0) if card_match else None
 
+    header_dt: datetime | None = None
+    hdr_m = _EMAIL_DATE_HEADER_RE.search(prompt_text)
+    if hdr_m:
+        try:
+            header_dt = datetime.fromisoformat(hdr_m.group(1).replace("Z", "+00:00"))
+        except ValueError:
+            header_dt = None
+
     # For quick-text & voice, split multi-currency / multi-transaction utterances into clauses
     if source_channel in ("quick_text", "voice"):
         clauses = [
@@ -465,7 +500,11 @@ def _mock_extract_transactions(prompt_text: str, *, source_channel: str) -> dict
             if currency == "JPY"
             else ("Asia/Ho_Chi_Minh" if currency == "VND" else "UTC")
         )
-        occurred_at = _parse_date_from_text(clause if len(clauses) > 1 else plain, tz_name=tz_name)
+        occurred_at = _parse_date_from_text(
+            clause if len(clauses) > 1 else plain,
+            tz_name=tz_name,
+            fallback_dt=header_dt,
+        )
         merchant = _clean_merchant_from_clause(clause, matched_span)
         items.append(
             {

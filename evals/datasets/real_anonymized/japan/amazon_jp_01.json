@@ -1,0 +1,22 @@
+{
+  "fixture_id": "amazon_jp_01",
+  "split": "public_ci",
+  "eml_file": "amazon_jp_01.eml",
+  "sender": "auto-confirm@amazon.co.jp",
+  "sender_domain": "amazon.co.jp",
+  "subject": "Amazon.co.jp ご注文の確認",
+  "received_at": "2026-09-26T21:05:00+09:00",
+  "content_type": "multipart/alternative",
+  "has_html": true,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "3480",
+      "currency": "JPY",
+      "merchant": "AMAZON CO JP USB-C HUB",
+      "occurred_date": "2026-09-26"
+    }
+  ],
+  "pii_assertion_passed": true
+}

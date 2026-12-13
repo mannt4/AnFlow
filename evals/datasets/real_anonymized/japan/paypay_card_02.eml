@@ -1,0 +1,36 @@
+Content-Type: multipart/alternative;
+ boundary="===============2059311467670926950=="
+MIME-Version: 1.0
+From: =?utf-8?b?UGF5UGF544Kr44O844OJ?= <info@paypay-card.co.jp>
+To: test.user@example.invalid
+Subject: 
+ =?utf-8?b?44CQUGF5UGF544Kr44O844OJ44CR44GU5Yip55So6YCf5aCx44Gu44GK55+l44KJ?=
+ =?utf-8?b?44Gb?=
+Date: Fri, 11 Sep 2026 18:40:00 +0900
+Message-ID: <paypay_card_02@paypay-card.co.jp>
+
+--===============2059311467670926950==
+Content-Type: text/plain; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+VEFSTyBZQU1BREHmp5gKUGF5UGF544Kr44O844OJ44Gu44GU5Yip55So6YCf5aCx44KS44GK55+l
+44KJ44Gb44GX44G+44GZ44CCCuWIqeeUqOaXpeaZgjogMjAyNi8wOS8xMSAxODo0MArjgZTliKnn
+lKjlhYg6IFVOSVFMTyBHSU5aQQrjgZTliKnnlKjph5HpoY06IDMsOTkw5YaGCuOCq+ODvOODieeV
+quWPtzogKioqKi0qKioqLSoqKiotOTk5OQo=
+
+--===============2059311467670926950==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PGRpdiBjbGFzcz0ncGF5cGF5LWNhcmQtbm90aWNlJz48aDI+44CQUGF5UGF5
+44Kr44O844OJ44CR44GU5Yip55So6YCf5aCxPC9oMj48dGFibGUgY2xhc3M9J3BwLWRldGFpbCc+
+PHRyPjx0aD7liKnnlKjml6XmmYI8L3RoPjx0ZCBjbGFzcz0ncHAtZGF0ZSc+MjAyNi8wOS8xMSAx
+ODo0MDwvdGQ+PC90cj48dHI+PHRoPuOBlOWIqeeUqOWFiDwvdGg+PHRkIGNsYXNzPSdwcC1tZXJj
+aGFudCc+VU5JUUxPIEdJTlpBPC90ZD48L3RyPjx0cj48dGg+44GU5Yip55So6YeR6aGNPC90aD48
+dGQgY2xhc3M9J3BwLWFtb3VudCc+Myw5OTDlhoY8L3RkPjwvdHI+PHRyPjx0aD7jgqvjg7zjg4nn
+larlj7c8L3RoPjx0ZCBjbGFzcz0ncHAtY2FyZCc+KioqKi0qKioqLSoqKiotOTk5OTwvdGQ+PC90
+cj48L3RhYmxlPjwvZGl2PjwvYm9keT48L2h0bWw+
+
+--===============2059311467670926950==--

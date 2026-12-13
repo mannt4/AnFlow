@@ -87,6 +87,7 @@ class IngestionService:
         body_text: str = "",
         body_html: str | None = None,
         message_id: str | None = None,
+        received_at: datetime | None = None,
         extra_metadata: dict[str, Any] | None = None,
     ) -> IngestResult:
         """Process an inbound email through Tier 0 Privacy Gate + Pillars 1, 2, and 3."""
@@ -182,6 +183,7 @@ class IngestionService:
                 sanitized_body_text=gate_res.sanitized_body_text,
                 framed_body_text=gate_res.framed_body_text,
                 sanitized_body_html=gate_res.sanitized_body_html,
+                received_at=received_at,
             )
 
         return await self._persist_batch(

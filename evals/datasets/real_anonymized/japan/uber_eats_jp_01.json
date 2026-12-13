@@ -1,0 +1,22 @@
+{
+  "fixture_id": "uber_eats_jp_01",
+  "split": "public_ci",
+  "eml_file": "uber_eats_jp_01.eml",
+  "sender": "noreply@uber.com",
+  "sender_domain": "uber.com",
+  "subject": "Uber Eats のご注文領収書",
+  "received_at": "2026-09-28T19:45:00+09:00",
+  "content_type": "multipart/alternative",
+  "has_html": true,
+  "expected_action": "ingested",
+  "expected_transactions": [
+    {
+      "tx_type": "expense",
+      "amount": "2180",
+      "currency": "JPY",
+      "merchant": "UBER EATS AFURI RAMEN",
+      "occurred_date": "2026-09-28"
+    }
+  ],
+  "pii_assertion_passed": true
+}

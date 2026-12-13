@@ -25,6 +25,7 @@ export interface EmailWebhookPayload {
   body_text: string;
   body_html: string | null;
   message_id: string | null;
+  received_at?: string | null;
 }
 
 export interface DeliveryResult {
@@ -190,6 +191,7 @@ export async function handleInboundEmail(
     body_text: parsed.bodyText,
     body_html: parsed.bodyHtml,
     message_id: parsed.messageId,
+    ...(parsed.receivedAt ? { received_at: parsed.receivedAt } : {}),
   };
 
   const result = await deliverSignedWebhook(webhookPayload, env, options);

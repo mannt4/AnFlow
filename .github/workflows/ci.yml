@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (Ruff, Mypy, Alembic, Pytest + RLS)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: anflow
+          POSTGRES_PASSWORD: anflow_dev_password
+          POSTGRES_DB: anflow
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U anflow -d anflow"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+    env:
+      APP_ENV: test
+      LLM_MODE: mock
+      DATABASE_ADMIN_URL: postgresql+asyncpg://anflow:anflow_dev_password@127.0.0.1:5433/anflow
+      DATABASE_APP_URL: postgresql+asyncpg://anflow_app:anflow_app_dev@127.0.0.1:5433/anflow
+      DATABASE_READONLY_URL: postgresql+asyncpg://readonly_agent:readonly_agent_dev@127.0.0.1:5433/anflow
+      WEBHOOK_HMAC_SECRET: ci-hmac-secret-anflow-32chars-minimum
+      JWT_SECRET_KEY: ci-jwt-secret-anflow-32chars-minimum
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv & Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen
+
+      - name: Apply Alembic migrations (tables, pgvector, RLS roles & policies)
+        working-directory: backend
+        run: uv run alembic upgrade head
+
+      - name: Ruff lint check
+        working-directory: backend
+        run: uv run ruff check .
+
+      - name: Mypy strict typecheck
+        working-directory: backend
+        run: uv run mypy app tests
+
+      - name: Run full Pytest suite (RLS, Pillar 1-4, Sandbox, Metrics, EML Anonymizer)
+        working-directory: backend
+        run: uv run pytest -v
+
+  frontend:
+    name: Frontend PWA (ESLint, Typecheck, Next.js Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Lint frontend
+        run: npm run lint
+
+      - name: Typecheck frontend
+        run: npm run typecheck
+
+      - name: Build production Next.js PWA
+        run: npm run build
+
+  cloudflare-email-worker:
+    name: Cloudflare Email Worker (Typecheck, Vitest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workers/cloudflare-email
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: workers/cloudflare-email/package-lock.json
+
+      - name: Install worker dependencies
+        run: npm ci
+
+      - name: Typecheck worker
+        run: npm run typecheck
+
+      - name: Run worker unit tests
+        run: npm test

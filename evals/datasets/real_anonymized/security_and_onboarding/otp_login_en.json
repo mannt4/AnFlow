@@ -1,0 +1,14 @@
+{
+  "fixture_id": "otp_login_en",
+  "split": "public_ci",
+  "eml_file": "otp_login_en.eml",
+  "sender": "security@wise.com",
+  "sender_domain": "wise.com",
+  "subject": "New sign-in alert: your verification code",
+  "received_at": "2026-09-21T10:10:00+00:00",
+  "content_type": "text/plain",
+  "has_html": false,
+  "expected_action": "dropped_otp",
+  "expected_transactions": [],
+  "pii_assertion_passed": true
+}

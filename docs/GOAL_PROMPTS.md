@@ -157,52 +157,73 @@ Execute **Milestone 3: Minimalist 3-Screen Mobile-First Next.js PWA (Nothing Pho
 
 ---
 
-## Phiên `/goal` #4 — 3-Layer Golden Eval Harness, Anonymizer CLI, CI/CD Gates & Portfolio README
+## Phiên `/goal` #4 — 3-Layer Golden Eval Harness, Real MUFG `text/plain` Anonymizer & Template Fix, CI/CD Gates & Portfolio README
 
 ```text
 /goal
-Read `docs/ARCHITECTURE.md` and inspect the full `backend/`, `frontend/`, `workers/`, and `evals/` directories.
+Read `docs/ARCHITECTURE.md` and inspect the full `backend/`, `frontend/`, `workers/`, and `evals/` directories (especially `backend/app/ingestion/dom_fingerprint.py`, `backend/app/ingestion/template_synthesizer.py`, `backend/app/ingestion/template_engine.py`, `backend/app/api/ingest.py`, and `backend/app/api/sandbox.py`).
 
-Execute **Milestone 4: 3-Layer Evaluation Harness (Format-Preserving Real Anonymizer + Targeted Synthetic/Adversarial Suite + Online Telemetry), GitHub Actions CI/CD, and Production-Grade Portfolio README**.
+Execute **Milestone 4: Real-World `text/plain` Template Support (from real MUFG emails), 3-Layer Evaluation Harness (Format-Preserving Real Anonymizer + Targeted Synthetic/Adversarial Suite + Online Telemetry), GitHub Actions CI/CD, and Production-Grade Portfolio README**.
+
+### Privacy & Secret Guardrails (STRICT — NEVER VIOLATE)
+- `.env` (contains live `GEMINI_API_KEY` and Langfuse keys) and `evals/datasets/raw_staging/` (contains 5 real MUFG `.eml` files: 3 VISA Debit, 1 Bank Transfer, 1 OTP — all `text/plain`) are STRICTLY `.gitignore`d.
+- NEVER print raw secrets from `.env` or raw personal PII (real names, email addresses, account/card numbers, phone numbers) from `evals/datasets/raw_staging/` into logs, tests, git commits, or chat output.
+- Verify `evals/datasets/raw_staging/` and `evals/datasets/private_holdout/` remain 100% ignored by Git before finishing.
 
 ### Scope to Build (Strictly Milestone 4)
-1. **Layer 1 Tooling — Real-World Format-Preserving Anonymizer (`evals/tools/anonymize_eml.py`):**
-   - Build a CLI utility that reads real raw `.eml` files from gitignored `evals/datasets/raw_staging/`, preserves 100% of real bank HTML/DOM structure & encoding quirks, and applies format-preserving pseudonymization:
-     - Replaces real names/emails/phones/addresses with deterministic pseudonyms (`NGUYEN VAN TEST`, `TARO YAMADA`).
-     - Replaces account/card numbers while keeping format (`0000123456`, `****9999`).
-     - Jitters amounts (+/-17%) while preserving exact currency/comma/decimal formatting (`¥3,480`, `1,250,000 VND`).
-     - Shifts timestamps uniformly (`-45 days`) to preserve inter-transaction intervals for Entity Resolution.
-     - Runs an automated **Zero-PII Leak Assertion** (taking an optional `--sensitive-terms` file/list) that aborts if any sensitive token survives in the output.
-   - Supports generating scaffolded ground-truth JSON templates and splitting outputs into public `evals/datasets/real_anonymized/` vs. gitignored `evals/datasets/private_holdout/`.
-   - Include unit tests for `anonymize_eml.py` verifying format preservation and zero PII leakage.
-2. **Layer 1 Seed & Layer 2 Targeted Synthetic/Adversarial Datasets (`evals/datasets/`):**
-   - If the user has already dropped anonymized real fixtures into `evals/datasets/real_anonymized/` or `raw_staging/`, ingest and validate them; also seed clean realistic baseline fixtures prioritizing Japan (`MUFG`, `PayPay`, `PayPay Card`, `PASMO`, `Rakuten Card`, `SMBC`, `Amazon JP`, `Wise`, `Uber Eats`) and Vietnam (`Vietcombank`, `Techcombank`, `MB`, `Grab`, `Shopee`, `MoMo`, plus Shift-JIS CSV samples, OTP/security traps, and Gmail/Proton forwarding verification emails) so CI runs self-contained out of the box.
+1. **Real-World `text/plain` Bank Email Support in Pillar 1 (Real MUFG Gap Fix):**
+   - Currently `compute_dom_structure_hash()` in `backend/app/ingestion/dom_fingerprint.py` hashes all HTML-less emails to a constant `"plain_text_only"` string, and `TemplateSynthesizer.synthesize()` in `backend/app/ingestion/template_synthesizer.py` returns `None` when `body_html` is empty — which prevents real Japanese `text/plain` bank emails (like MUFG VISA Debit & MUFG Transfer) from synthesizing and promoting `$0` declarative templates.
+   - Fix `dom_fingerprint.py` so when `body_html` is empty, it computes a deterministic structural hash from the normalized static line-label skeleton of `body_text` (e.g., stripping dynamic amounts/dates/merchant values so MUFG VISA Debit and MUFG Transfer produce distinct, stable hashes, while two MUFG VISA Debit alerts produce the same hash).
+   - Extend `template_synthesizer.py` with `synthesize_from_plain_text()` (plus LLM fallback for `text/plain`) to synthesize and self-verify strictly declarative regex-only `TemplateSpec` JSON (ZERO `eval`/`exec`) targeting `body_text`.
+   - Ensure full lifecycle (`candidate -> shadow -> active ($0, <20ms) -> degraded -> self-healing v2`) works identically for both HTML emails and `text/plain` emails, and add unit/integration tests in `backend/tests/test_template_lifecycle.py`.
+2. **Layer 1 Tooling — Real-World Format-Preserving Anonymizer (`evals/tools/anonymize_eml.py`) & Processing the 5 Real MUFG `.eml` Files:**
+   - Build a CLI utility reading raw `.eml` files from gitignored `evals/datasets/raw_staging/` that decodes Japanese/Vietnamese MIME encodings cleanly (`ISO-2022-JP`, `cp932`/`Shift-JIS`, `UTF-8`, `base64`, `quoted-printable`, RFC 2047 `Subject:` headers) while preserving 100% of real bank `text/plain` and/or `text/html` MIME structure, and applies format-preserving pseudonymization:
+     - Replaces real names/emails/phones/addresses/branch/reference IDs with deterministic pseudonyms (`TARO YAMADA`, `NGUYEN VAN TEST`, `test.user@example.invalid`, `090-0000-0000`).
+     - Replaces account/card numbers while keeping exact format (`0000123456`, `****9999`).
+     - Applies deterministic seeded amount jitter (+/-17%) preserving exact currency/comma/decimal formatting (`1,280円`, `¥3,480`, `1,250,000 VND`).
+     - Shifts timestamps uniformly (`-45 days`) preserving exact inter-transaction intervals for Entity Resolution.
+     - Runs an automated **Zero-PII Leak Assertion** (built-in PII checks + `--sensitive-terms` CLI list/file) that aborts non-zero if any sensitive token survives in headers or body.
+   - Supports generating scaffolded ground-truth JSON files and splitting outputs into public `evals/datasets/real_anonymized/` vs. gitignored `evals/datasets/private_holdout/`.
+   - **Run `anonymize_eml.py` on the 5 real MUFG `.eml` files in `evals/datasets/raw_staging/mufg/`:**
+     - Place **4 anonymized fixtures** (2 VISA Debit + 1 Transfer + 1 OTP) + ground-truth JSON in public CI `evals/datasets/real_anonymized/mufg/` (ONLY after Zero-PII Leak Assertion passes 100% and a final check confirms zero personal identifiers remain).
+     - Place **1 anonymized VISA Debit fixture** + ground-truth JSON in gitignored `evals/datasets/private_holdout/mufg/` for unbiased holdout evaluation (`--include-private-holdout`).
+   - Add thorough pytest unit tests for `anonymize_eml.py` (testing `text/plain` `ISO-2022-JP`/`UTF-8`, multipart HTML, format preservation, and Zero-PII Leak Assertion failure when a sensitive term leaks).
+3. **Layer 1 Seed & Layer 2 Targeted Synthetic/Adversarial Datasets (`evals/datasets/`):**
+   - Alongside the real anonymized MUFG fixtures in `evals/datasets/real_anonymized/mufg/`, seed clean realistic baseline fixtures prioritizing Japan (`PayPay`, `PayPay Card`, `PASMO`, `Rakuten Card`, `SMBC`, `Amazon JP`, `Wise`, `Uber Eats`) and Vietnam (`Vietcombank`, `Techcombank`, `MB`, `Grab`, `Shopee`, `MoMo`, plus Shift-JIS CSV samples, OTP/security traps, and Gmail/Proton forwarding verification emails) so CI runs self-contained out of the box.
    - Build `evals/datasets/synthetic_adversarial/`:
-     - `template_drift.json`: 15+ DOM-mutated HTML pairs testing Self-Healing degradation & re-synthesis.
-     - `multimodal_edge_cases.json`: 30+ batch history screenshot fixtures (PayPay/Suica/VCB/MoMo), receipt fixtures, VN/JP/EN code-switched voice transcripts, and multi-currency quick-text.
-     - `entity_resolution.json`: 40+ pairs covering Receipt+Card merges, Wise JPY->VND FX transfers, card repayments, refunds, and tricky negative near-duplicates.
+     - `template_drift.json`: 15+ mutated pairs (covering both HTML DOM mutations AND `text/plain` Japanese label-drift mutations) testing Self-Healing degradation & re-synthesis.
+     - `multimodal_edge_cases.json`: 30+ batch history screenshot fixtures (`PayPay`/`PASMO`/`Suica`/`VCB`/`MoMo`), receipt fixtures, VN/JP/EN code-switched voice transcripts, and multi-currency quick-text.
+     - `entity_resolution.json`: 40+ pairs covering Receipt+Card merges, Wise `JPY -> VND` FX transfers, MUFG -> PayPay Card repayments, PayPay/PASMO top-ups, refunds, and tricky negative near-duplicates.
      - `agent_sql_and_security.json`: 50+ multi-currency financial Q&A pairs + **20+ Indirect Prompt Injection** payloads hidden inside emails/merchants + cross-tenant RLS breakout attempts.
-3. **Layer 3 — Online Production Eval Telemetry (`backend/app/api/metrics.py`):**
-   - Add zero-PII aggregate telemetry endpoint (`GET /api/v1/metrics/eval-summary`) reporting: Implicit User Correction Rate (edits vs. auto-accepted), Real Template Hit Rate & P50/P95 ingestion latency, Day-1 vs. Day-30 Active-Learning accuracy curve, and opt-in redacted parse-error report counter.
-4. **Evaluation Engine & Metrics (`evals/metrics/` & `evals/run_evals.py`):**
-   - Programmatic deterministic assertions (Field F1, Template Hit Rate, P50/P95 Latency, Cost per 1k transactions, Dedup Precision/Recall & False-Merge Rate, Active-Learning lift, 0% Arithmetic Error Rate, 100% RLS isolation & Injection block rate) + optional LLM-as-a-Judge rubric (`--mode offline|live`, `--include-private-holdout`).
-   - CLI runner (`python -m evals.run_evals --mode offline` for deterministic CI at $0, and `--mode live` for real Gemini/Langfuse benchmarks) outputting `evals/reports/latest.md` and exiting non-zero on regression failure.
-5. **GitHub Actions CI/CD (`.github/workflows/`):**
-   - `ci.yml`: Runs backend Ruff, mypy, pytest (with Postgres `pgvector` service container including RLS tests and `anonymize_eml.py` tests), frontend lint/typecheck/build, and Cloudflare Worker typecheck on every push/PR.
-   - `evals.yml`: Runs the offline regression eval suite on every PR (plus manual `workflow_dispatch` with `--mode live`) and uploads `evals/reports/latest.md`.
-6. **Production-Grade Portfolio `README.md` (English):**
-   - Hero summary + live demo / sandbox instructions + 2-minute `docker compose up` quickstart.
+4. **Layer 3 — Online Production Eval Telemetry (`backend/app/api/metrics.py`):**
+   - Add & register zero-PII aggregate telemetry endpoint (`GET /api/v1/metrics/eval-summary`) in `backend/app/main.py` reporting: Implicit User Correction Rate (edits vs. auto-accepted), Real Template Hit Rate & P50/P95 ingestion latency (Tier 1 vs. Tier 2), Day-1 vs. Day-30 Active-Learning accuracy curve, OTP dropped count, and opt-in redacted parse-error report counter (backed by existing `transactions` & `ingest_jobs`).
+   - Add backend pytest coverage for `GET /api/v1/metrics/eval-summary`.
+5. **Evaluation Engine & Metrics (`evals/metrics/` & `evals/run_evals.py`):**
+   - Programmatic deterministic assertions matching `docs/ARCHITECTURE.md` Section 7 KPIs: Field F1 (email & multimodal), Template Hit Rate (including real anonymized MUFG `text/plain` promotion), Tier 1 P50/P95 Latency, Cost per 1k transactions, Dedup Precision/Recall & False-Merge Rate, Active-Learning Day-1 -> Day-30 lift, 0% Agent Arithmetic Error Rate, 100% RLS isolation & Indirect Prompt Injection block rate, plus optional LLM-as-a-Judge rubric.
+   - CLI runner supporting:
+     - `python -m evals.run_evals --mode offline` (`$0` deterministic CI regression gate)
+     - `python -m evals.run_evals --mode live --include-private-holdout` (uses `.env` `GEMINI_API_KEY` + Langfuse with free-tier-friendly rate pacing/backoff so Gemini free tier does not fail on 429)
+   - Outputs `evals/reports/latest.md` with structured benchmark tables and exits non-zero on regression failure.
+6. **GitHub Actions CI/CD (`.github/workflows/`):**
+   - `ci.yml`: Runs on every push/PR:
+     - Backend: `uv run ruff check .`, `uv run mypy app tests`, `uv run pytest` (with `pgvector/pgvector:pg16` service container, running Alembic migrations + full suite including RLS, onboarding, sandbox, metrics, and `anonymize_eml.py` tests).
+     - Frontend: `npm ci`, `npm run lint`, `npm run typecheck`, `npm run build`.
+     - Cloudflare Email Worker: `npm ci`, `npm run typecheck`, `npm test`.
+   - `evals.yml`: Runs `python -m evals.run_evals --mode offline` (with `pgvector/pgvector:pg16` service) on every PR, supports manual `workflow_dispatch` with `mode=live`, and uploads `evals/reports/latest.md` as a build artifact.
+7. **Production-Grade Portfolio `README.md` (English):**
+   - Hero summary, **1-Click Recruiter Sandbox** instructions, and 2-minute `docker compose up --build` quickstart.
    - Clean Mermaid System Architecture diagram.
-   - **Engineering Trade-Off Analysis:** Why Email Auto-Forwarding + Batch Screenshots over Plaid; why Declarative JSON Templates over `eval()` Python; why Hybrid Typed Tools + RLS-Sandboxed SQL over pure Text-to-SQL; why Cash-Flow Ledger + Guilt-Free Reconciliation over strict Double-Entry/YNAB.
-   - **3-Layer Evaluation Strategy & Real Benchmark Table:** Populated ONLY with actual measured results from `evals/run_evals.py` (never fabricate unmeasured production numbers; clearly distinguish measured CI/Holdout benchmarks from the upcoming 31-user beta telemetry table).
-   - **Security & Privacy Architecture** (Local PII Scrubber, Zero Raw-Email Retention, Indirect Prompt Injection defense, PostgreSQL RLS).
-   - **Honest Failure Analysis & Lessons Learned** section documenting concrete edge cases encountered and how the architecture handles them.
+   - **Engineering Trade-Off Analysis:** Why Email Auto-Forwarding + Batch Screenshots over Plaid/Google CASA OAuth; why Declarative JSON Templates (both HTML DOM & `text/plain` skeleton) over `eval()` Python; why Hybrid Typed Tools + RLS-Sandboxed SQL over pure Text-to-SQL; why Cash-Flow Ledger + Guilt-Free Reconciliation over strict Double-Entry/YNAB.
+   - **3-Layer Evaluation Strategy & Real Benchmark Table:** Populated ONLY with actual measured results from `evals/run_evals.py` — clearly separating *(a) Offline CI Regression Suite*, *(b) Live Gemini 2.5 Flash Benchmark (including real anonymized MUFG + private holdout)* if live run succeeds, and *(c) Upcoming 31-User Beta Online Telemetry (TBD)*. NEVER fabricate numbers.
+   - **Security & Privacy Architecture** (Local PII Scrubber, OTP Dropper, Zero Raw-Email Retention, Indirect Prompt Injection defense, PostgreSQL RLS, Format-Preserving Anonymizer).
+   - **Honest Failure Analysis & Lessons Learned:** Document real concrete issues caught during development (e.g., how real MUFG `text/plain` emails exposed Milestone 1's HTML-only template synthesis gap; iOS/mobile Safari MediaRecorder & hold-to-talk event conflicts; UTC vs. JST date-grouping drift; false-merge boundaries on near-duplicate konbini purchases).
 
 ### Definition of Done (Must Verify Before Finishing)
+- Run `anonymize_eml.py` on the 5 real MUFG `.eml` files in `evals/datasets/raw_staging/mufg/`, verify Zero-PII Leak Assertion passes 100%, and verify `git status --short` shows ZERO files from `.env`, `raw_staging/`, or `private_holdout/`.
 - Run `python -m evals.run_evals --mode offline` and verify all datasets load, pass regression thresholds, and generate `evals/reports/latest.md`.
-- Verify `evals/tools/anonymize_eml.py` tests pass 100% including zero-PII leak assertion.
-- Run full backend (`ruff`, `mypy`, `pytest`) and frontend (`lint`, `typecheck`, `build`) checks matching `.github/workflows/ci.yml` — all 100% green.
-- Verify `README.md` contains zero fabricated metrics and accurate instructions matching the actual repo files and commands.
+- If `GEMINI_API_KEY` is present in `.env`, also run a rate-limited live benchmark (`python -m evals.run_evals --mode live --include-private-holdout`) and record real measured live numbers (with date/model tag) in `README.md` (if free-tier quota blocks full live run, document the exact measured live subset cleanly without fabricating anything).
+- Run full backend (`uv run ruff check .`, `uv run mypy app tests`, `uv run pytest`), frontend (`npm run lint`, `npm run typecheck`, `npm run build`), and Cloudflare worker (`npm run typecheck`, `npm test`) matching `.github/workflows/ci.yml` — all 100% green.
+- Verify `README.md` contains zero fabricated metrics, zero personal PII, and accurate commands matching the actual repo.
 ```
 
 **Bước sau Phiên 4 — Deploy & Onboard 31 Bạn bè (Nhật + VN):**
