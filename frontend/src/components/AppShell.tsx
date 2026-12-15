@@ -1,23 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  Activity,
-  LogOut,
-  Moon,
-  PlusCircle,
-  Sparkles,
-  Sun,
-} from "lucide-react";
+import { Activity, Settings, Sparkles } from "lucide-react";
 import { LandingEntry } from "@/components/screens/LandingEntry";
+import { AdaptiveOnboardingAgent } from "@/components/onboarding/AdaptiveOnboardingAgent";
 import { FlowScreen } from "@/components/screens/FlowScreen";
-import { CaptureScreen } from "@/components/screens/CaptureScreen";
 import { AnalystScreen } from "@/components/screens/AnalystScreen";
+import { SettingsDrawer } from "@/components/sheets/SettingsDrawer";
 import { ReconcileSheet } from "@/components/sheets/ReconcileSheet";
 import { TransactionDetailSheet } from "@/components/sheets/TransactionDetailSheet";
 import { ParseErrorReportSheet } from "@/components/sheets/ParseErrorReportSheet";
-import { QuickCaptureSheet } from "@/components/sheets/QuickCaptureSheet";
-import { VoiceCaptureSheet } from "@/components/sheets/VoiceCaptureSheet";
 import { AiTelemetryDrawer } from "@/components/sheets/AiTelemetryDrawer";
 import { MonoToastStack, type ToastMessage } from "@/components/ui/toast";
 import {
@@ -27,6 +19,7 @@ import {
   getCategories,
   getFxRate,
   getMe,
+  getObligations,
   getPendingHitl,
   getSafeToSpend,
   getTransactions,
@@ -38,7 +31,7 @@ import type {
   AccountItem,
   AuthTokenResponse,
   CategoryItem,
-  IngestResult,
+  ObligationItem,
   OnboardingResponse,
   PendingHITLItem,
   ProactiveAlertItem,
@@ -50,51 +43,44 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-type TabKey = "flow" | "capture" | "analyst";
+type TabKey = "analyst" | "flow";
 
 const STORAGE_TOKEN_KEY = "anflow_token_v3";
 const STORAGE_MODE_KEY = "anflow_mode_v3";
 const STORAGE_THEME_KEY = "anflow_theme_v3";
-const STORAGE_ENGINEER_KEY = "anflow_engineer_mode_v1";
 
 export function AppShell() {
-  const { lang, toggleLang, pick } = useI18n();
+  const { pick } = useI18n();
   const [darkMode, setDarkMode] = useState(false);
-  const [engineerMode, setEngineerMode] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [mode, setMode] = useState<"user" | "sandbox">("sandbox");
   const [user, setUser] = useState<UserProfile | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
 
-  const [activeTab, setActiveTab] = useState<TabKey>("flow");
+  // AI-First default tab: Tab 1 (`Trợ lí AI`), Tab 2 (`Dòng tiền`)
+  const [activeTab, setActiveTab] = useState<TabKey>("analyst");
   const [switchingCcy, setSwitchingCcy] = useState(false);
 
-  // Core data state
+  // Core workspace state
   const [safeToSpend, setSafeToSpend] = useState<SafeToSpendResult | null>(null);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
+  const [obligations, setObligations] = useState<ObligationItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [pendingHitl, setPendingHitl] = useState<PendingHITLItem[]>([]);
   const [alerts, setAlerts] = useState<ProactiveAlertItem[]>([]);
   const [jpyToVndRate, setJpyToVndRate] = useState<number>(168);
+  const [breakdownRefreshKey, setBreakdownRefreshKey] = useState(0);
 
-  // Sheets & Drawers (vaul)
+  // Sheets & Drawers (`vaul`)
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [reconcileOpen, setReconcileOpen] = useState(false);
-  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
-  const [quickCaptureFocus, setQuickCaptureFocus] = useState<"screenshot" | "text">("screenshot");
-  const [voiceOpen, setVoiceOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [detailTx, setDetailTx] = useState<TransactionItem | null>(null);
   const [parseErrorTx, setParseErrorTx] = useState<TransactionItem | null>(null);
 
-  // Cross-tab Analyst jump question & Auto-Forward deep link
-  const [pendingAnalystQuestion, setPendingAnalystQuestion] = useState<string | null>(
-    null
-  );
-  const [autoExpandAutoForward, setAutoExpandAutoForward] = useState(false);
-
-  // Track post-onboarding capture completion for unified 3-step checklist
-  const [hasPostOnboardingCapture, setHasPostOnboardingCapture] = useState(false);
+  // Cross-tab jump question
+  const [pendingAnalystQuestion, setPendingAnalystQuestion] = useState<string | null>(null);
 
   // Toast queue
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -114,15 +100,12 @@ export function AppShell() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Theme & Engineer Mode initialization
+  // Theme initialization
   useEffect(() => {
     const savedTheme = window.localStorage.getItem(STORAGE_THEME_KEY);
     const isDark = savedTheme === "dark";
     setDarkMode(isDark);
     document.documentElement.classList.toggle("dark", isDark);
-
-    const savedEng = window.localStorage.getItem(STORAGE_ENGINEER_KEY);
-    setEngineerMode(savedEng === "1");
   }, []);
 
   const toggleTheme = useCallback(() => {
@@ -134,20 +117,13 @@ export function AppShell() {
     });
   }, []);
 
-  const toggleEngineerMode = useCallback(() => {
-    setEngineerMode((prev) => {
-      const next = !prev;
-      window.localStorage.setItem(STORAGE_ENGINEER_KEY, next ? "1" : "0");
-      return next;
-    });
-  }, []);
-
   const refreshWorkspace = useCallback(async (authToken: string) => {
-    const [stsRes, txRes, acctRes, catRes, hitlRes, alertRes, fxRes] =
+    const [stsRes, txRes, acctRes, obRes, catRes, hitlRes, alertRes, fxRes] =
       await Promise.all([
         getSafeToSpend(authToken),
-        getTransactions(authToken, 150),
+        getTransactions(authToken, 200),
         getAccounts(authToken),
+        getObligations(authToken).catch(() => [] as ObligationItem[]),
         getCategories(authToken),
         getPendingHitl(authToken),
         getAlerts(authToken),
@@ -157,19 +133,22 @@ export function AppShell() {
     setSafeToSpend(stsRes);
     setTransactions(txRes);
     setAccounts(acctRes);
+    setObligations(obRes);
     setCategories(catRes);
     setPendingHitl(hitlRes);
     setAlerts(alertRes);
+    setBreakdownRefreshKey((k) => k + 1);
     if (fxRes) {
       const r = toNumeric(fxRes.rate);
       if (r > 0) setJpyToVndRate(r);
     }
-    return { txCount: txRes.filter((t) => t.status !== "merged_duplicate").length, hitlCount: hitlRes.length };
+    return {
+      txCount: txRes.filter((t) => t.status !== "merged_duplicate").length,
+      hitlCount: hitlRes.length,
+    };
   }, []);
 
-  // Restore saved session if still valid:
-  // - Sandbox sessions live ephemerally in sessionStorage
-  // - Real & guest PWA sessions persist in localStorage so reopening lands straight on Flow
+  // Restore saved session if still valid
   useEffect(() => {
     const restore = async () => {
       try {
@@ -190,9 +169,6 @@ export function AppShell() {
         setToken(savedToken);
         setMode(savedMode === "sandbox" ? "sandbox" : "user");
         setUser(profile);
-        setHasPostOnboardingCapture(
-          window.localStorage.getItem(`anflow_post_onboarding_capture_${profile.id}`) === "1"
-        );
         await refreshWorkspace(savedToken);
         if (!fromSession && savedMode === "sandbox") {
           window.localStorage.removeItem(STORAGE_TOKEN_KEY);
@@ -210,17 +186,20 @@ export function AppShell() {
     void restore();
   }, [refreshWorkspace]);
 
-  const persistAuthSession = useCallback((accessToken: string, authMode: "user" | "sandbox") => {
-    if (authMode === "sandbox") {
-      window.sessionStorage.setItem(STORAGE_TOKEN_KEY, accessToken);
-      window.sessionStorage.setItem(STORAGE_MODE_KEY, "sandbox");
-    } else {
-      window.sessionStorage.removeItem(STORAGE_TOKEN_KEY);
-      window.sessionStorage.removeItem(STORAGE_MODE_KEY);
-      window.localStorage.setItem(STORAGE_TOKEN_KEY, accessToken);
-      window.localStorage.setItem(STORAGE_MODE_KEY, "user");
-    }
-  }, []);
+  const persistAuthSession = useCallback(
+    (accessToken: string, authMode: "user" | "sandbox") => {
+      if (authMode === "sandbox") {
+        window.sessionStorage.setItem(STORAGE_TOKEN_KEY, accessToken);
+        window.sessionStorage.setItem(STORAGE_MODE_KEY, "sandbox");
+      } else {
+        window.sessionStorage.removeItem(STORAGE_TOKEN_KEY);
+        window.sessionStorage.removeItem(STORAGE_MODE_KEY);
+        window.localStorage.setItem(STORAGE_TOKEN_KEY, accessToken);
+        window.localStorage.setItem(STORAGE_MODE_KEY, "user");
+      }
+    },
+    []
+  );
 
   const handleAuthenticated = async (
     auth: AuthTokenResponse | SandboxStartResponse
@@ -229,16 +208,13 @@ export function AppShell() {
     setToken(auth.access_token);
     setMode(auth.mode);
     setUser(auth.user);
-    setHasPostOnboardingCapture(
-      window.localStorage.getItem(`anflow_post_onboarding_capture_${auth.user.id}`) === "1"
-    );
-    setActiveTab("flow");
+    setActiveTab("analyst");
     const counts = await refreshWorkspace(auth.access_token);
     if ("seeded" in auth) {
       pushToast(
         pick(
-          `Bản Demo sẵn sàng · ${counts.txCount} giao dịch · ${counts.hitlCount} cần xác nhận`,
-          `Demo ready · ${counts.txCount} transactions · ${counts.hitlCount} to confirm`
+          `Demo Kỹ sư AI sẵn sàng · ${counts.txCount} giao dịch`,
+          `AI Engineer Demo ready · ${counts.txCount} transactions`
         ),
         "safe"
       );
@@ -255,14 +231,14 @@ export function AppShell() {
     setSafeToSpend(null);
     setTransactions([]);
     setAccounts([]);
+    setObligations([]);
     setPendingHitl([]);
     setAlerts([]);
-    setHasPostOnboardingCapture(false);
-    setQuickCaptureOpen(false);
-    setVoiceOpen(false);
+    setSettingsOpen(false);
     setReconcileOpen(false);
     setTelemetryOpen(false);
-    setAutoExpandAutoForward(false);
+    setDetailTx(null);
+    setParseErrorTx(null);
   };
 
   const handleSwitchBaseCurrency = async () => {
@@ -306,8 +282,7 @@ export function AppShell() {
         monthly_income: nextIncome,
       });
       setUser(updated);
-      const sts = await getSafeToSpend(token);
-      setSafeToSpend(sts);
+      await refreshWorkspace(token);
       pushToast(
         pick(`Đã chuyển sang đơn vị ${nextCcy}`, `Switched display to ${nextCcy}`),
         "neutral"
@@ -341,28 +316,13 @@ export function AppShell() {
       prev.map((tx) => (tx.id === updated.id ? updated : tx))
     );
     setDetailTx(updated);
+    setBreakdownRefreshKey((k) => k + 1);
     pushToast(pick("Đã cập nhật giao dịch", "Transaction updated"), "safe");
   };
 
   const handleParseErrorReported = () => {
     pushToast(
       pick("Đã gửi báo lỗi — cảm ơn bạn!", "Report sent — thank you!"),
-      "safe"
-    );
-  };
-
-  const handleIngestSuccess = async (res: IngestResult, label: string) => {
-    if (!token) return;
-    if (user && res.transactions_created > 0) {
-      window.localStorage.setItem(`anflow_post_onboarding_capture_${user.id}`, "1");
-      setHasPostOnboardingCapture(true);
-    }
-    await refreshWorkspace(token);
-    pushToast(
-      pick(
-        `${label} · Đã ghi +${res.transactions_created} giao dịch`,
-        `${label} · Added +${res.transactions_created} transaction${res.transactions_created !== 1 ? "s" : ""}`
-      ),
       "safe"
     );
   };
@@ -398,16 +358,6 @@ export function AppShell() {
     setActiveTab("analyst");
   };
 
-  const handleOpenAutoForward = () => {
-    setAutoExpandAutoForward(true);
-    setActiveTab("analyst");
-  };
-
-  const handleOpenQuickCapture = (focus: "screenshot" | "text" = "screenshot") => {
-    setQuickCaptureFocus(focus);
-    setQuickCaptureOpen(true);
-  };
-
   const handleOnboardingCompleted = async (res: OnboardingResponse) => {
     const activeToken = res.access_token || token;
     if (res.access_token) {
@@ -417,6 +367,7 @@ export function AppShell() {
     setUser(res.user);
     setAccounts(res.accounts);
     setSafeToSpend(res.safe_to_spend);
+    setActiveTab("analyst");
     if (activeToken) {
       await refreshWorkspace(activeToken);
     }
@@ -448,10 +399,7 @@ export function AppShell() {
     setToken(auth.access_token);
     setMode("user");
     setUser(auth.user);
-    setHasPostOnboardingCapture(
-      window.localStorage.getItem(`anflow_post_onboarding_capture_${auth.user.id}`) === "1"
-    );
-    setActiveTab("flow");
+    setActiveTab("analyst");
     await refreshWorkspace(auth.access_token);
     pushToast(
       importedCount > 0
@@ -462,6 +410,12 @@ export function AppShell() {
         : pick("Chào mừng bạn trở lại AnFlow!", "Welcome back to AnFlow!"),
       "safe"
     );
+  };
+
+  const handleEmailClaimed = (auth: AuthTokenResponse) => {
+    persistAuthSession(auth.access_token, "user");
+    setToken(auth.access_token);
+    setUser(auth.user);
   };
 
   const handleAccountCreated = async (acct: AccountItem) => {
@@ -496,188 +450,94 @@ export function AppShell() {
 
   const baseCurrency = user.base_currency.toUpperCase();
   const isSandbox = mode === "sandbox";
-  const showTelemetry = isSandbox || engineerMode;
+  // Full-screen onboarding gate: hides bottom nav until completed
+  const needsOnboarding =
+    !isSandbox && user.settings_json?.onboarding_completed !== true;
+
+  if (needsOnboarding) {
+    return (
+      <>
+        <AdaptiveOnboardingAgent
+          token={token}
+          user={user}
+          darkMode={darkMode}
+          onToggleTheme={toggleTheme}
+          onSignOut={handleSignOut}
+          onCompleted={(res) => void handleOnboardingCompleted(res)}
+          onSwitchExistingAccount={(auth, imported) =>
+            void handleSwitchExistingAccount(auth, imported)
+          }
+          onToast={pushToast}
+        />
+        <MonoToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
 
   return (
     <div className="min-h-dvh bg-[var(--bg-canvas)] text-[var(--fg-primary)]">
-      {/* TOP MINIMAL HEADER (Nothing OS Swiss Hairline — zero floating overlaps on 390px) */}
+      {/* ULTRA-MINIMAL TOP HEADER: Only ANFLOW (left) + ⚙︎ Settings (right), + AI TELEMETRY strictly in Sandbox */}
       <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 w-full max-w-md items-center justify-between gap-1.5 px-3 sm:max-w-2xl sm:px-4">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="font-mono text-xs font-semibold tracking-[0.16em] text-[var(--fg-primary)] sm:text-sm">
+        <div className="mx-auto flex h-14 w-full max-w-md items-center justify-between gap-2 px-4 sm:max-w-2xl">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="font-mono text-xs font-semibold tracking-[0.18em] text-[var(--fg-primary)] sm:text-sm">
               ANFLOW
             </span>
             {isSandbox && (
-              <span className="hidden items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--fg-secondary)] sm:inline-flex">
+              <span
+                data-testid="sandbox-demo-badge"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--fg-secondary)]"
+              >
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-safe)]" />
                 DEMO
               </span>
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-            {/* Compact VI / EN Toggle Pill */}
-            <button
-              type="button"
-              onClick={toggleLang}
-              data-testid="lang-toggle-btn"
-              aria-label={pick("Đổi ngôn ngữ sang Tiếng Anh", "Switch language to Vietnamese")}
-              className="flex min-h-[44px] items-center gap-0.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 font-mono text-[10px] font-medium tracking-[0.06em] transition-colors hover:border-[var(--border-strong)] sm:px-3 sm:text-[11px]"
-            >
-              <span
-                className={
-                  lang === "vi"
-                    ? "font-semibold text-[var(--fg-primary)]"
-                    : "text-[var(--fg-muted)]"
-                }
-              >
-                VI
-              </span>
-              <span className="text-[var(--border-strong)]">/</span>
-              <span
-                className={
-                  lang === "en"
-                    ? "font-semibold text-[var(--fg-primary)]"
-                    : "text-[var(--fg-muted)]"
-                }
-              >
-                EN
-              </span>
-            </button>
-
-            {/* Base Currency Toggle Pill: JPY / VND */}
-            <button
-              type="button"
-              onClick={() => void handleSwitchBaseCurrency()}
-              disabled={switchingCcy}
-              data-testid="currency-toggle-btn"
-              aria-label={pick(
-                "Đổi đơn vị tiền giữa JPY và VND",
-                "Switch base currency between JPY and VND"
-              )}
-              className="flex min-h-[44px] items-center gap-0.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 font-mono text-[10px] font-medium tracking-[0.06em] transition-colors hover:border-[var(--border-strong)] sm:px-3 sm:text-[11px]"
-            >
-              <span
-                className={
-                  baseCurrency === "JPY"
-                    ? "font-semibold text-[var(--fg-primary)]"
-                    : "text-[var(--fg-muted)]"
-                }
-              >
-                JPY
-              </span>
-              <span className="text-[var(--border-strong)]">/</span>
-              <span
-                className={
-                  baseCurrency === "VND"
-                    ? "font-semibold text-[var(--fg-primary)]"
-                    : "text-[var(--fg-muted)]"
-                }
-              >
-                VND
-              </span>
-            </button>
-
-            {/* Relocated AI Telemetry Header Pill — ONLY visible in Sandbox or Engineer Mode */}
-            {showTelemetry && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {isSandbox && (
               <button
                 type="button"
                 onClick={() => setTelemetryOpen(true)}
                 data-testid="ai-telemetry-pill"
                 aria-label="Open AI Engineering Telemetry"
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--fg-primary)] transition-colors hover:border-[var(--fg-primary)] sm:px-3"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--fg-primary)] transition-colors hover:border-[var(--fg-primary)]"
               >
                 <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-signal)] animate-signal-dot" />
-                <span className="sm:hidden">AI</span>
-                <span className="hidden sm:inline">TELEMETRY</span>
+                <span>AI TELEMETRY</span>
               </button>
             )}
 
-            {/* Dark / Light Mode Toggle */}
             <button
               type="button"
-              onClick={toggleTheme}
-              data-testid="theme-toggle-btn"
-              aria-label={pick("Đổi giao diện Sáng / Tối", "Toggle dark mode")}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+              onClick={() => setSettingsOpen(true)}
+              data-testid="open-settings-btn"
+              aria-label={pick("Mở cài đặt", "Open settings")}
+              title={pick("Cài đặt", "Settings")}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
             >
-              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-
-            {/* Sign Out / Exit Session */}
-            <button
-              type="button"
-              onClick={handleSignOut}
-              aria-label={pick("Đăng xuất", "Exit session")}
-              title={pick("Đăng xuất", "Exit session")}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
-            >
-              <LogOut className="h-4 w-4" />
+              <Settings className="h-4 w-4" />
             </button>
           </div>
         </div>
       </header>
 
-      {/* MAIN CONTENT SHELL (Generous bottom scroll clearance above frosted bottom nav) */}
-      <main className="mx-auto w-full max-w-md px-4 pt-5 pb-[calc(env(safe-area-inset-bottom)+6.5rem)] sm:max-w-2xl">
-        {activeTab === "flow" && (
-          <FlowScreen
-            token={token}
-            user={user}
-            isSandbox={isSandbox}
-            safeToSpend={safeToSpend}
-            transactions={transactions}
-            accounts={accounts}
-            categories={categories}
-            alerts={alerts}
-            baseCurrency={baseCurrency}
-            jpyToVndRate={jpyToVndRate}
-            hasPostOnboardingCapture={hasPostOnboardingCapture}
-            onOnboardingCompleted={(res) => void handleOnboardingCompleted(res)}
-            onSwitchExistingAccount={(auth, imported) =>
-              void handleSwitchExistingAccount(auth, imported)
-            }
-            onOpenReconcile={() => setReconcileOpen(true)}
-            onOpenQuickCapture={handleOpenQuickCapture}
-            onOpenVoiceSheet={() => setVoiceOpen(true)}
-            onOpenAutoForward={handleOpenAutoForward}
-            onSelectTransaction={(tx) => setDetailTx(tx)}
-            onDismissAlert={(id) => void handleDismissAlert(id)}
-            onJumpToAnalyst={handleJumpToAnalyst}
-            onToast={pushToast}
-          />
-        )}
-
-        {activeTab === "capture" && (
-          <CaptureScreen
-            token={token}
-            isSandbox={isSandbox}
-            userTimezone={user.timezone}
-            baseCurrency={baseCurrency}
-            jpyToVndRate={jpyToVndRate}
-            pendingHitl={pendingHitl}
-            categories={categories}
-            onOpenVoiceSheet={() => setVoiceOpen(true)}
-            onIngestSuccess={(res, label) => void handleIngestSuccess(res, label)}
-            onHitlConfirmed={(txId) => void handleHitlConfirmed(txId)}
-            onToast={pushToast}
-          />
-        )}
-
+      {/* MAIN CONTENT SHELL */}
+      <main className="mx-auto w-full max-w-md px-4 pt-4 pb-[calc(env(safe-area-inset-bottom)+7.5rem)] sm:max-w-2xl">
         {activeTab === "analyst" && (
           <AnalystScreen
             token={token}
             user={user}
             isSandbox={isSandbox}
-            engineerMode={engineerMode}
-            onToggleEngineerMode={toggleEngineerMode}
             baseCurrency={baseCurrency}
+            jpyToVndRate={jpyToVndRate}
+            safeToSpend={safeToSpend}
             categories={categories}
+            pendingHitl={pendingHitl}
             pendingQuestion={pendingAnalystQuestion}
             onPendingQuestionConsumed={() => setPendingAnalystQuestion(null)}
-            autoExpandAutoForward={autoExpandAutoForward}
-            onAutoForwardConsumed={() => setAutoExpandAutoForward(false)}
-            onUserUpdated={(updated) => setUser(updated)}
+            onJumpToFlow={() => setActiveTab("flow")}
+            onHitlConfirmed={(txId) => handleHitlConfirmed(txId)}
             onWorkspaceMutated={async () => {
               const [profile] = await Promise.all([
                 getMe(token),
@@ -688,17 +548,63 @@ export function AppShell() {
             onToast={pushToast}
           />
         )}
+
+        {activeTab === "flow" && (
+          <FlowScreen
+            token={token}
+            user={user}
+            darkMode={darkMode}
+            safeToSpend={safeToSpend}
+            transactions={transactions}
+            categories={categories}
+            alerts={alerts}
+            baseCurrency={baseCurrency}
+            jpyToVndRate={jpyToVndRate}
+            breakdownRefreshKey={breakdownRefreshKey}
+            onSelectTransaction={(tx) => setDetailTx(tx)}
+            onDismissAlert={(id) => void handleDismissAlert(id)}
+            onJumpToAnalyst={handleJumpToAnalyst}
+          />
+        )}
       </main>
 
-      {/* TOASTS (Safely floating above bottom nav — zero header/card overlap) */}
+      {/* TOASTS */}
       <MonoToastStack toasts={toasts} onDismiss={dismissToast} />
 
-      {/* FIXED 3-TAB BOTTOM NAVIGATION (Strictly 3 Core Screens) */}
+      {/* STRICT 2-TAB AI-FIRST BOTTOM NAVIGATION */}
       <nav
         aria-label={pick("Điều hướng chính", "Primary Navigation")}
+        data-testid="bottom-nav"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="mx-auto grid h-16 w-full max-w-md grid-cols-3 px-2 sm:max-w-2xl">
+        <div className="mx-auto grid h-16 w-full max-w-md grid-cols-2 px-4 sm:max-w-2xl">
+          <button
+            type="button"
+            onClick={() => setActiveTab("analyst")}
+            data-testid="nav-tab-analyst"
+            className={cn(
+              "flex min-h-[44px] flex-col items-center justify-center gap-1 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--fg-primary)]",
+              activeTab === "analyst"
+                ? "text-[var(--fg-primary)]"
+                : "text-[var(--fg-muted)] hover:text-[var(--fg-secondary)]"
+            )}
+          >
+            <div className="relative">
+              <Sparkles className="h-5 w-5" />
+              {pendingHitl.length > 0 && (
+                <span
+                  data-testid="nav-hitl-badge"
+                  className="money-num absolute -top-1.5 -right-3 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent-warn)] px-1 text-[9px] font-bold text-white"
+                >
+                  {pendingHitl.length}
+                </span>
+              )}
+            </div>
+            <span className="text-[11px] font-medium leading-none">
+              {pick("Trợ lí AI", "AI Copilot")}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveTab("flow")}
@@ -715,54 +621,39 @@ export function AppShell() {
               {pick("Dòng tiền", "Flow")}
             </span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("capture")}
-            data-testid="nav-tab-capture"
-            className={cn(
-              "relative flex min-h-[44px] flex-col items-center justify-center gap-1 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--fg-primary)]",
-              activeTab === "capture"
-                ? "text-[var(--fg-primary)]"
-                : "text-[var(--fg-muted)] hover:text-[var(--fg-secondary)]"
-            )}
-          >
-            <div className="relative">
-              <PlusCircle className="h-5 w-5" />
-              {pendingHitl.length > 0 && (
-                <span
-                  data-testid="nav-hitl-badge"
-                  className="money-num absolute -top-1.5 -right-3 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent-warn)] px-1 text-[9px] font-bold text-white"
-                >
-                  {pendingHitl.length}
-                </span>
-              )}
-            </div>
-            <span className="text-[11px] font-medium leading-none">
-              {pick("Ghi nhanh", "Capture")}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("analyst")}
-            data-testid="nav-tab-analyst"
-            className={cn(
-              "flex min-h-[44px] flex-col items-center justify-center gap-1 transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--fg-primary)]",
-              activeTab === "analyst"
-                ? "text-[var(--fg-primary)]"
-                : "text-[var(--fg-muted)] hover:text-[var(--fg-secondary)]"
-            )}
-          >
-            <Sparkles className="h-5 w-5" />
-            <span className="text-[11px] font-medium leading-none">
-              {pick("Trợ lý AI", "Analyst")}
-            </span>
-          </button>
         </div>
       </nav>
 
-      {/* PHYSICAL MOBILE BOTTOM SHEETS (`vaul`) */}
+      {/* UNIFIED SETTINGS DRAWER */}
+      <SettingsDrawer
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        token={token}
+        user={user}
+        isSandbox={isSandbox}
+        accounts={accounts}
+        obligations={obligations}
+        baseCurrency={baseCurrency}
+        jpyToVndRate={jpyToVndRate}
+        darkMode={darkMode}
+        switchingCcy={switchingCcy}
+        onToggleTheme={toggleTheme}
+        onSwitchBaseCurrency={handleSwitchBaseCurrency}
+        onOpenReconcile={() => setReconcileOpen(true)}
+        onUserUpdated={(updated) => setUser(updated)}
+        onEmailClaimed={handleEmailClaimed}
+        onWorkspaceMutated={async () => {
+          const [profile] = await Promise.all([
+            getMe(token),
+            refreshWorkspace(token),
+          ]);
+          setUser(profile);
+        }}
+        onSignOut={handleSignOut}
+        onToast={pushToast}
+      />
+
+      {/* GUILT-FREE RECONCILIATION SHEET */}
       <ReconcileSheet
         open={reconcileOpen}
         onOpenChange={setReconcileOpen}
@@ -773,16 +664,7 @@ export function AppShell() {
         onAccountCreated={(acct) => void handleAccountCreated(acct)}
       />
 
-      <QuickCaptureSheet
-        open={quickCaptureOpen}
-        onOpenChange={setQuickCaptureOpen}
-        token={token}
-        baseCurrency={baseCurrency}
-        initialFocus={quickCaptureFocus}
-        onCaptured={(res, label) => handleIngestSuccess(res, label)}
-        onSwitchToVoice={() => setVoiceOpen(true)}
-      />
-
+      {/* TRANSACTION DETAIL SHEET (Parse Error hidden unless isSandbox) */}
       <TransactionDetailSheet
         open={detailTx !== null}
         onOpenChange={(open) => {
@@ -794,40 +676,36 @@ export function AppShell() {
         baseCurrency={baseCurrency}
         jpyToVndRate={jpyToVndRate}
         userTimezone={user.timezone}
-        showTelemetry={showTelemetry}
+        showTelemetry={isSandbox}
         onUpdated={(tx) => void handleTransactionUpdated(tx)}
         onConfirmed={(txId) => handleHitlConfirmed(txId)}
-        onOpenParseError={(tx) => setParseErrorTx(tx)}
-      />
-
-      <ParseErrorReportSheet
-        open={parseErrorTx !== null}
-        onOpenChange={(open) => {
-          if (!open) setParseErrorTx(null);
+        onOpenParseError={(tx) => {
+          if (isSandbox) setParseErrorTx(tx);
         }}
-        token={token}
-        transaction={parseErrorTx}
-        onReported={handleParseErrorReported}
       />
 
-      <VoiceCaptureSheet
-        open={voiceOpen}
-        onOpenChange={setVoiceOpen}
-        token={token}
-        onCaptured={(res) =>
-          void handleIngestSuccess(res, pick("Giọng nói", "Voice capture"))
-        }
-      />
+      {/* PORTFOLIO SHOWCASE LAYER — STRICTLY SANDBOX ONLY */}
+      {isSandbox && (
+        <>
+          <ParseErrorReportSheet
+            open={parseErrorTx !== null}
+            onOpenChange={(open) => {
+              if (!open) setParseErrorTx(null);
+            }}
+            token={token}
+            transaction={parseErrorTx}
+            onReported={handleParseErrorReported}
+          />
 
-      {showTelemetry && (
-        <AiTelemetryDrawer
-          open={telemetryOpen}
-          onOpenChange={setTelemetryOpen}
-          token={token}
-          onSimulationCompleted={() => {
-            if (token) void refreshWorkspace(token);
-          }}
-        />
+          <AiTelemetryDrawer
+            open={telemetryOpen}
+            onOpenChange={setTelemetryOpen}
+            token={token}
+            onSimulationCompleted={() => {
+              if (token) void refreshWorkspace(token);
+            }}
+          />
+        </>
       )}
     </div>
   );

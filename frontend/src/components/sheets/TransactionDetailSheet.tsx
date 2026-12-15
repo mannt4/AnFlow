@@ -334,27 +334,29 @@ export function TransactionDetailSheet({
             </div>
           </div>
 
-          {/* Simple Consumer-Friendly Report Misread Trigger */}
-          <div className="border-t border-[var(--border-hairline)] pt-3.5">
-            <Button
-              type="button"
-              variant="outline"
-              data-testid="open-parse-error-btn"
-              className="w-full justify-between rounded-[12px]"
-              onClick={() => {
-                onOpenChange(false);
-                onOpenParseError(transaction);
-              }}
-            >
-              <span className="inline-flex items-center gap-2 text-xs font-medium">
-                <ShieldAlert className="h-4 w-4 text-[var(--fg-secondary)]" />
-                {pick("Báo lỗi đọc nhầm", "Report a misread")}
-              </span>
-              <span className="text-[11px] text-[var(--fg-muted)]">
-                {pick("Tự động che thông tin cá nhân", "Privacy-safe")}
-              </span>
-            </Button>
-          </div>
+          {/* Report Misread Trigger — strictly Sandbox showcase only (hidden in everyday flow) */}
+          {showTelemetry && (
+            <div className="border-t border-[var(--border-hairline)] pt-3.5">
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="open-parse-error-btn"
+                className="w-full justify-between rounded-[12px]"
+                onClick={() => {
+                  onOpenChange(false);
+                  onOpenParseError(transaction);
+                }}
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-medium">
+                  <ShieldAlert className="h-4 w-4 text-[var(--fg-secondary)]" />
+                  {pick("Báo lỗi đọc nhầm", "Report a misread")}
+                </span>
+                <span className="text-[11px] text-[var(--fg-muted)]">
+                  {pick("Tự động che thông tin cá nhân", "Privacy-safe")}
+                </span>
+              </Button>
+            </div>
+          )}
         </div>
       </DrawerContent>
     </Drawer>

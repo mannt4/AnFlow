@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import {
   ArrowRight,
+  BookmarkCheck,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -10,6 +11,7 @@ import {
   Loader2,
   PencilLine,
   PlusCircle,
+  Scale,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -74,6 +76,18 @@ export function ActionProposalCard({
           icon: CalendarClock,
           badge: pick("CHI CỐ ĐỊNH", "FIXED BILL"),
         };
+      case "teach_merchant_rule":
+        return {
+          icon: BookmarkCheck,
+          badge: preview.exclude_from_brand
+            ? pick("LOẠI TRỪ NHÓM THƯƠNG HIỆU", "EXCLUDE FROM GROUP")
+            : pick("GHI NHỚ QUY TẮC", "REMEMBER RULE"),
+        };
+      case "reconcile_account_balance":
+        return {
+          icon: Scale,
+          badge: pick("ĐỐI CHIẾU SỐ DƯ", "RECONCILE BALANCE"),
+        };
       case "update_budget_profile":
       default:
         return {
@@ -81,7 +95,7 @@ export function ActionProposalCard({
           badge: pick("KẾ HOẠCH NGÂN SÁCH", "BUDGET PROFILE"),
         };
     }
-  }, [proposal.action_type, pick]);
+  }, [proposal.action_type, preview.exclude_from_brand, pick]);
 
   const ActionIcon = actionMeta.icon;
 
@@ -339,6 +353,87 @@ export function ActionProposalCard({
                 </span>
               </span>
             )}
+          </div>
+        </div>
+      );
+    }
+
+    if (proposal.action_type === "teach_merchant_rule") {
+      const merchantRaw = String(preview.merchant_raw ?? "");
+      const displayLabel = preview.display_label ? String(preview.display_label) : null;
+      const canonicalBrand = preview.canonical_brand ? String(preview.canonical_brand) : null;
+      const excludeBrand = preview.exclude_from_brand ? String(preview.exclude_from_brand) : null;
+      const catSlug = preview.category_slug ? String(preview.category_slug) : null;
+      const matchedCount = Number(preview.matched_existing_count ?? 0);
+      const applyExisting = Boolean(preview.apply_to_existing ?? true);
+
+      return (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="truncate font-semibold text-[var(--fg-primary)]">
+              {merchantRaw}
+            </span>
+            {excludeBrand ? (
+              <span className="rounded-full border border-[var(--accent-warn)]/40 bg-[var(--accent-warn)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--accent-warn)]">
+                {pick(`≠ ${excludeBrand}`, `Exclude from ${excludeBrand}`)}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs text-[var(--fg-primary)]">
+                <ArrowRight className="h-3 w-3 text-[var(--fg-muted)]" />
+                <span className="font-semibold">
+                  {displayLabel || canonicalBrand || formatCategoryName(catSlug, lang)}
+                </span>
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--fg-secondary)]">
+            {catSlug && <span>{formatCategoryName(catSlug, lang)}</span>}
+            {matchedCount > 0 && applyExisting && (
+              <span className="font-mono text-[11px] tabular-nums text-[var(--fg-muted)]">
+                {pick(
+                  `Cập nhật ${matchedCount} giao dịch cũ trong sổ`,
+                  `Will update ${matchedCount} existing transaction${matchedCount === 1 ? "" : "s"}`
+                )}
+              </span>
+            )}
+          </div>
+          <p className="text-[11px] text-[var(--fg-muted)]">
+            {excludeBrand
+              ? pick(
+                  "AnFlow sẽ lưu quy tắc loại trừ để không tự gộp tên sao kê này vào nhóm trên nữa.",
+                  "AnFlow will save this exclusion so this descriptor is never grouped here again."
+                )
+              : pick(
+                  "Áp dụng đồng thời cho Trợ lý AI và các lần nạp sao kê sau.",
+                  "Applies across both the AI Copilot and future statement imports."
+                )}
+          </p>
+        </div>
+      );
+    }
+
+    if (proposal.action_type === "reconcile_account_balance") {
+      const acctName = String(preview.account_name ?? "");
+      const ccy = String(preview.currency ?? previewBaseCcy);
+      const prevBal = String(preview.previous_balance ?? "0");
+      const actualBal = String(preview.actual_balance ?? "0");
+      const driftOrig = String(preview.drift_original ?? "0");
+
+      return (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-[var(--fg-primary)]">{acctName}</span>
+            <span className="inline-flex items-center gap-1.5 font-mono tabular-nums whitespace-nowrap text-[var(--fg-primary)]">
+              <span className="text-[var(--fg-muted)]">{formatMoney(prevBal, ccy)}</span>
+              <ArrowRight className="h-3 w-3 text-[var(--fg-muted)]" />
+              <span className="font-semibold">{formatMoney(actualBal, ccy)}</span>
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-xs text-[var(--fg-secondary)]">
+            <span>{pick("Chênh lệch đối chiếu", "Balance drift")}</span>
+            <span className="font-mono text-[11px] font-medium tabular-nums text-[var(--fg-primary)]">
+              {formatMoney(driftOrig, ccy, { signed: true })}
+            </span>
           </div>
         </div>
       );

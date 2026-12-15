@@ -2,20 +2,23 @@ import type {
   AccountItem,
   ActionConfirmResponse,
   ActionProposalCardData,
+  AgentChatResponse,
   AgentStreamEvent,
   AgentThreadResponse,
+  AttachmentStreamEvent,
   AuthTokenResponse,
   BudgetMode,
   CategoryItem,
+  CommitOnboardingAgentPayload,
   DriftSimulationResponse,
+  ExcludeEntityPayload,
   FxQuote,
   HITLFeedbackResult,
   ImportStagedResponse,
   IngestResult,
   InjectionSimulationResponse,
-  LivingContext,
-  OnboardingAnalysisResponse,
-  OnboardingRequest,
+  ObligationItem,
+  OnboardingAgentTurnResponse,
   OnboardingResponse,
   ParseErrorReportResponse,
   PendingHITLItem,
@@ -26,8 +29,8 @@ import type {
   SandboxStartResponse,
   SandboxTelemetryResponse,
   SourceChannel,
+  SpendingBreakdownResult,
   TransactionItem,
-  TransitIcMode,
   TxType,
   UserProfile,
 } from "./types";
@@ -133,7 +136,7 @@ export function claimGuestEmail(
 
 export function importStagedFromGuest(
   token: string,
-  payload: { analysis_id: string; guest_token: string }
+  payload: { session_id?: string; analysis_id?: string; guest_token: string }
 ): Promise<ImportStagedResponse> {
   return requestJson<ImportStagedResponse>("/api/v1/auth/import-staged-from-guest", {
     method: "POST",
@@ -142,51 +145,79 @@ export function importStagedFromGuest(
   });
 }
 
-export function analyzeOnboarding(
+export function startOnboardingAgent(
+  token: string,
+  payload: { lang?: "vi" | "en"; resume?: boolean } = {}
+): Promise<OnboardingAgentTurnResponse> {
+  return requestJson<OnboardingAgentTurnResponse>("/api/v1/onboarding/agent/start", {
+    method: "POST",
+    token,
+    body: {
+      lang: payload.lang ?? "vi",
+      resume: payload.resume ?? true,
+    },
+  });
+}
+
+export function submitOnboardingAgentTurn(
   token: string,
   payload: {
-    files?: File[];
+    session_id: string;
+    selected_options?: string[];
+    free_text?: string;
     audio?: Blob | null;
     audioFilename?: string;
-    bio_text?: string;
+    files?: File[];
+    skip?: boolean;
     lang?: "vi" | "en";
-    living_context?: LivingContext | null;
-    selected_institutions?: string[];
-    transit_ic_mode?: TransitIcMode;
-    merge_analysis_id?: string | null;
   }
-): Promise<OnboardingAnalysisResponse> {
+): Promise<OnboardingAgentTurnResponse> {
   const fd = new FormData();
-  if (payload.files) {
-    for (const file of payload.files) {
+  fd.append("session_id", payload.session_id);
+  if (payload.selected_options && payload.selected_options.length > 0) {
+    fd.append("selected_options_json", JSON.stringify(payload.selected_options));
+  }
+  if (payload.free_text && payload.free_text.trim()) {
+    fd.append("free_text", payload.free_text.trim());
+  }
+  if (payload.audio) {
+    fd.append("audio", payload.audio, payload.audioFilename ?? "onboarding-voice.webm");
+  }
+  if (payload.files && payload.files.length > 0) {
+    for (const file of payload.files.slice(0, 3)) {
       fd.append("files", file, file.name);
     }
   }
-  if (payload.audio) {
-    fd.append("audio", payload.audio, payload.audioFilename ?? "bio-voice.webm");
-  }
-  if (payload.bio_text && payload.bio_text.trim()) {
-    fd.append("bio_text", payload.bio_text.trim());
-  }
-  if (payload.living_context) {
-    fd.append("living_context", payload.living_context);
-  }
-  if (payload.selected_institutions && payload.selected_institutions.length > 0) {
-    for (const inst of payload.selected_institutions) {
-      fd.append("selected_institutions", inst);
-    }
-  }
-  if (payload.transit_ic_mode) {
-    fd.append("transit_ic_mode", payload.transit_ic_mode);
-  }
-  if (payload.merge_analysis_id) {
-    fd.append("merge_analysis_id", payload.merge_analysis_id);
+  if (payload.skip) {
+    fd.append("skip", "true");
   }
   fd.append("lang", payload.lang ?? "vi");
-  return requestJson<OnboardingAnalysisResponse>("/api/v1/onboarding/analyze", {
+  return requestJson<OnboardingAgentTurnResponse>("/api/v1/onboarding/agent/turn", {
     method: "POST",
     token,
     formData: fd,
+  });
+}
+
+export function goBackOnboardingAgent(
+  token: string,
+  sessionId: string
+): Promise<OnboardingAgentTurnResponse> {
+  return requestJson<OnboardingAgentTurnResponse>("/api/v1/onboarding/agent/back", {
+    method: "POST",
+    token,
+    body: { session_id: sessionId },
+  });
+}
+
+export function commitOnboardingAgent(
+  token: string,
+  payload: CommitOnboardingAgentPayload
+): Promise<OnboardingResponse> {
+  return requestJson<OnboardingResponse>("/api/v1/onboarding/agent/commit", {
+    method: "POST",
+    token,
+    body: payload,
   });
 }
 
@@ -226,17 +257,6 @@ export function updateMe(
   });
 }
 
-export function completeOnboarding(
-  token: string,
-  payload: OnboardingRequest
-): Promise<OnboardingResponse> {
-  return requestJson<OnboardingResponse>("/api/v1/auth/onboarding", {
-    method: "POST",
-    token,
-    body: payload,
-  });
-}
-
 export function confirmEmailForwarding(token: string): Promise<UserProfile> {
   return requestJson<UserProfile>("/api/v1/auth/confirm-forwarding", {
     method: "POST",
@@ -252,14 +272,109 @@ export function getSafeToSpend(token: string): Promise<SafeToSpendResult> {
   return requestJson<SafeToSpendResult>("/api/v1/ledger/safe-to-spend", { token });
 }
 
-export function getTransactions(
+export function getSpendingBreakdown(
   token: string,
-  limit = 150
-): Promise<TransactionItem[]> {
-  return requestJson<TransactionItem[]>(
-    `/api/v1/ledger/transactions?limit=${limit}`,
+  options: {
+    period?: "current_cycle" | "previous_cycle";
+    include_trip_accounts?: boolean;
+    exclude_non_expense?: boolean;
+  } = {}
+): Promise<SpendingBreakdownResult> {
+  const params = new URLSearchParams();
+  if (options.period) params.set("period", options.period);
+  if (options.include_trip_accounts !== undefined) {
+    params.set("include_trip_accounts", String(options.include_trip_accounts));
+  }
+  if (options.exclude_non_expense !== undefined) {
+    params.set("exclude_non_expense", String(options.exclude_non_expense));
+  }
+  const qs = params.toString();
+  return requestJson<SpendingBreakdownResult>(
+    `/api/v1/ledger/spending-breakdown${qs ? `?${qs}` : ""}`,
     { token }
   );
+}
+
+export function getTransactions(
+  token: string,
+  limitOrOptions:
+    | number
+    | {
+        limit?: number;
+        start_date?: string;
+        end_date?: string;
+        category_slug?: string;
+        exclude_non_expense?: boolean;
+        include_trip_accounts?: boolean;
+      } = 150
+): Promise<TransactionItem[]> {
+  const params = new URLSearchParams();
+  if (typeof limitOrOptions === "number") {
+    params.set("limit", String(limitOrOptions));
+  } else {
+    params.set("limit", String(limitOrOptions.limit ?? 150));
+    if (limitOrOptions.start_date) params.set("start_date", limitOrOptions.start_date);
+    if (limitOrOptions.end_date) params.set("end_date", limitOrOptions.end_date);
+    if (limitOrOptions.category_slug) params.set("category_slug", limitOrOptions.category_slug);
+    if (limitOrOptions.exclude_non_expense !== undefined) {
+      params.set("exclude_non_expense", String(limitOrOptions.exclude_non_expense));
+    }
+    if (limitOrOptions.include_trip_accounts !== undefined) {
+      params.set("include_trip_accounts", String(limitOrOptions.include_trip_accounts));
+    }
+  }
+  return requestJson<TransactionItem[]>(
+    `/api/v1/ledger/transactions?${params.toString()}`,
+    { token }
+  );
+}
+
+export function getObligations(token: string): Promise<ObligationItem[]> {
+  return requestJson<ObligationItem[]>("/api/v1/ledger/obligations", { token });
+}
+
+export function createObligation(
+  token: string,
+  payload: {
+    name: string;
+    merchant_pattern: string;
+    amount: string;
+    currency: string;
+    cadence: "monthly" | "yearly" | "weekly";
+    next_due_date: string;
+    is_confirmed?: boolean;
+  }
+): Promise<ObligationItem> {
+  return requestJson<ObligationItem>("/api/v1/ledger/obligations", {
+    method: "POST",
+    token,
+    body: payload,
+  });
+}
+
+export function updateObligation(
+  token: string,
+  obligationId: string,
+  payload: {
+    name?: string;
+    amount?: string;
+    cadence?: "monthly" | "yearly" | "weekly";
+    next_due_date?: string;
+    is_confirmed?: boolean;
+  }
+): Promise<ObligationItem> {
+  return requestJson<ObligationItem>(`/api/v1/ledger/obligations/${obligationId}`, {
+    method: "PATCH",
+    token,
+    body: payload,
+  });
+}
+
+export function deleteObligation(token: string, obligationId: string): Promise<void> {
+  return requestJson<void>(`/api/v1/ledger/obligations/${obligationId}`, {
+    method: "DELETE",
+    token,
+  });
 }
 
 export function updateTransaction(
@@ -469,15 +584,161 @@ export function resetAgentThread(token: string): Promise<AgentThreadResponse> {
 
 export function confirmAgentAction(
   token: string,
-  proposalId: string
+  proposalId: string,
+  options?: {
+    category_overrides?: Record<string, string>;
+    role_overrides?: Record<string, "expense" | "transfer" | "income" | "refund">;
+    excluded_row_refs?: string[];
+    acknowledged_reconciliation_warning?: boolean;
+  }
 ): Promise<ActionConfirmResponse> {
+  const bodyObj: Record<string, unknown> = {};
+  if (options?.category_overrides && Object.keys(options.category_overrides).length > 0) {
+    bodyObj.category_overrides = options.category_overrides;
+  }
+  if (options?.role_overrides && Object.keys(options.role_overrides).length > 0) {
+    bodyObj.role_overrides = options.role_overrides;
+  }
+  if (options?.excluded_row_refs && options.excluded_row_refs.length > 0) {
+    bodyObj.excluded_row_refs = options.excluded_row_refs;
+  }
+  if (options?.acknowledged_reconciliation_warning) {
+    bodyObj.acknowledged_reconciliation_warning = true;
+  }
   return requestJson<ActionConfirmResponse>(
     `/api/v1/agent/actions/${proposalId}/confirm`,
     {
       method: "POST",
       token,
+      ...(Object.keys(bodyObj).length > 0 ? { body: bodyObj } : {}),
     }
   );
+}
+
+export function proposeAgentAttachments(
+  token: string,
+  payload: {
+    files: File[];
+    threadId?: string | null;
+    caption?: string;
+    locale?: "vi" | "en" | "ja";
+    pdfPassword?: string;
+  }
+): Promise<AgentChatResponse> {
+  const fd = new FormData();
+  for (const file of payload.files) {
+    fd.append("files", file, file.name);
+  }
+  if (payload.threadId) fd.append("thread_id", payload.threadId);
+  if (payload.caption && payload.caption.trim()) {
+    fd.append("caption", payload.caption.trim());
+  }
+  if (payload.locale) fd.append("locale", payload.locale);
+  if (payload.pdfPassword) fd.append("pdf_password", payload.pdfPassword);
+  return requestJson<AgentChatResponse>("/api/v1/agent/attachments/propose", {
+    method: "POST",
+    token,
+    formData: fd,
+  });
+}
+
+export async function streamProposeAgentAttachments(
+  token: string,
+  payload: {
+    files: File[];
+    threadId?: string | null;
+    caption?: string;
+    locale?: "vi" | "en" | "ja";
+    pdfPassword?: string;
+  },
+  onEvent: (event: AttachmentStreamEvent) => void
+): Promise<AgentChatResponse> {
+  const fd = new FormData();
+  for (const file of payload.files) {
+    fd.append("files", file, file.name);
+  }
+  if (payload.threadId) fd.append("thread_id", payload.threadId);
+  if (payload.caption && payload.caption.trim()) {
+    fd.append("caption", payload.caption.trim());
+  }
+  if (payload.locale) fd.append("locale", payload.locale);
+  if (payload.pdfPassword) fd.append("pdf_password", payload.pdfPassword);
+
+  const res = await fetch(`${API_BASE}/api/v1/agent/attachments/propose/stream`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "text/event-stream",
+    },
+    body: fd,
+  });
+
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const err = (await res.json()) as { detail?: string };
+      if (err?.detail) detail = String(err.detail);
+    } catch {
+      // ignore
+    }
+    throw new ApiError(detail, res.status);
+  }
+
+  if (!res.body) {
+    throw new ApiError("Streaming body unavailable", 500);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResponse: AgentChatResponse | null = null;
+  let streamError: ApiError | null = null;
+
+  const processBlock = (block: string) => {
+    const lines = block.split(/\r?\n/);
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+    }
+    if (dataLines.length === 0) return;
+    try {
+      const parsed = JSON.parse(dataLines.join("\n")) as AttachmentStreamEvent;
+      if (parsed && typeof parsed === "object" && "event" in parsed) {
+        onEvent(parsed);
+        if (parsed.event === "final") {
+          finalResponse = parsed.response;
+        } else if (parsed.event === "error") {
+          streamError = new ApiError(parsed.detail || "Upload failed", parsed.status_code || 500);
+        }
+      }
+    } catch {
+      // ignore malformed chunk
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let sepIdx = buffer.indexOf("\n\n");
+    while (sepIdx !== -1) {
+      const block = buffer.slice(0, sepIdx);
+      buffer = buffer.slice(sepIdx + 2);
+      if (block.trim()) processBlock(block);
+      sepIdx = buffer.indexOf("\n\n");
+    }
+  }
+  if (buffer.trim()) processBlock(buffer);
+
+  if (streamError) {
+    throw streamError;
+  }
+  if (!finalResponse) {
+    throw new ApiError("No final response received from statement stream", 500);
+  }
+  return finalResponse;
 }
 
 export function cancelAgentAction(
@@ -512,11 +773,13 @@ export async function streamAgentChat(
   question: string,
   onEvent: (event: AgentStreamEvent) => void,
   locale?: "vi" | "en" | "ja",
-  threadId?: string | null
+  threadId?: string | null,
+  excludeEntity?: ExcludeEntityPayload | null
 ): Promise<void> {
   const reqBody: Record<string, unknown> = { question };
   if (locale) reqBody.locale = locale;
   if (threadId) reqBody.thread_id = threadId;
+  if (excludeEntity) reqBody.exclude_entity = excludeEntity;
 
   const res = await fetch(`${API_BASE}/api/v1/agent/chat/stream`, {
     method: "POST",

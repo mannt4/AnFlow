@@ -366,8 +366,8 @@ export function AutoForwardSetup({
                 <div className="rounded-[10px] border border-[var(--accent-warn)]/35 bg-[var(--accent-warn-soft)] p-2.5 text-[11px] leading-relaxed text-[var(--accent-warn)]">
                   <strong>{pick("Mẹo cho Proton miễn phí:", "Proton Free tip:")}</strong>{" "}
                   {pick(
-                    "Gói miễn phí của Proton chưa hỗ trợ tự chuyển tiếp. Bạn có thể nhận thông báo thẻ MUFG / PayPay Card qua Gmail miễn phí rồi chuyển sang AnFlow, hoặc chụp ảnh lịch sử trên điện thoại.",
-                    "Proton Free doesn't include auto-forwarding. Route Japan card alerts to a free Gmail inbox and forward to AnFlow at $0, or keep using History Screenshots on mobile."
+                    "Gói miễn phí của Proton chưa hỗ trợ tự chuyển tiếp. Bạn có thể nhận thông báo thẻ MUFG / PayPay Card qua Gmail miễn phí rồi chuyển sang AnFlow, hoặc đính kèm ảnh hóa đơn / sao kê CSV-PDF trong Trợ lí AI.",
+                    "Proton Free doesn't include auto-forwarding. Route Japan card alerts to a free Gmail inbox and forward to AnFlow at $0, or attach receipt photos / CSV-PDF statements in AI Copilot."
                   )}
                 </div>
               </div>
@@ -409,8 +409,8 @@ export function AutoForwardSetup({
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-safe)]" />
                 <p>
                   {pick(
-                    "Lưu ý tại Việt Nam: VCB, TPBank, Agribank, MB và MoMo thường báo biến động số dư qua thông báo trong app ngân hàng (không gửi email ngay). Bộ lọc này dùng cho Grab · Shopee · Wise · Sao kê định kỳ; còn chi tiêu QR/ngân hàng hằng ngày bạn chỉ cần chụp 1 ảnh lịch sử giao dịch ở mục Ghi nhanh.",
-                    "Vietnam note: VCB, TPBank, Agribank, MB, and MoMo send real-time balance alerts via in-app push notifications rather than emails. This email filter captures Grab · Shopee · Wise · periodic statements, while daily VN bank/QR spending is fastest with 1 History Screenshot in Capture."
+                    "Lưu ý tại Việt Nam: VCB, TPBank, Agribank, MB và MoMo thường báo biến động số dư qua thông báo trong app ngân hàng (không gửi email ngay). Bộ lọc này dùng cho Grab · Shopee · Wise · Sao kê định kỳ; còn chi tiêu hằng ngày bạn có thể gửi ảnh hóa đơn hoặc tệp sao kê CSV/PDF trực tiếp trong Trợ lí AI.",
+                    "Vietnam note: VCB, TPBank, Agribank, MB, and MoMo send real-time balance alerts via in-app push notifications rather than emails. This email filter captures Grab · Shopee · Wise · periodic statements, while daily spending is fastest by attaching a receipt photo or CSV/PDF statement in AI Copilot."
                   )}
                 </p>
               </div>

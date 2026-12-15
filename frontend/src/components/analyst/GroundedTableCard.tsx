@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { formatMoney } from "@/lib/format";
 import {
   type Lang,
@@ -9,130 +10,232 @@ import {
   resolveCategoryLabel,
   useI18n,
 } from "@/lib/i18n";
-import type { CategoryItem } from "@/lib/types";
+import type { CategoryItem, TableColumnMeta } from "@/lib/types";
 
 interface GroundedTableCardProps {
   columns: string[];
   rows: Array<Record<string, unknown>>;
+  schema?: TableColumnMeta[];
   baseCurrency: string;
+  timezone?: string;
   categories?: CategoryItem[];
 }
 
-const AMOUNT_COLUMNS = new Set([
-  "amount_base",
-  "total_base",
-  "total_amount_base",
-  "balance_base",
-  "amount_original",
-  "total_original",
-  "net_spending",
-  "balance_original",
-  "current_balance",
-  "average_amount_original",
+const DEFAULT_VISIBLE_ROWS = 8;
+
+const HIDDEN_ID_COLUMNS = new Set([
+  "id",
+  "user_id",
+  "account_id",
+  "category_id",
+  "transfer_group_id",
+  "primary_tx_id",
+  "tx_id",
+  "transaction_id",
 ]);
 
-const NUMERIC_COLUMNS = new Set([
-  ...AMOUNT_COLUMNS,
-  "share_pct",
-  "transaction_count",
-  "tx_count",
-]);
+const WEEKDAY_VI: Record<string, string> = {
+  monday: "Thứ 2",
+  tuesday: "Thứ 3",
+  wednesday: "Thứ 4",
+  thursday: "Thứ 5",
+  friday: "Thứ 6",
+  saturday: "Thứ 7",
+  sunday: "Chủ nhật",
+  mon: "Thứ 2",
+  tue: "Thứ 3",
+  wed: "Thứ 4",
+  thu: "Thứ 5",
+  fri: "Thứ 6",
+  sat: "Thứ 7",
+  sun: "Chủ nhật",
+  weekday: "Ngày thường",
+  weekdays: "Ngày thường",
+  weekend: "Cuối tuần",
+  weekends: "Cuối tuần",
+  inflow: "Tiền vào",
+  outflow: "Tiền ra",
+};
 
-function humanizeColumnHeader(col: string, lang: Lang): string {
-  const key = col.toLowerCase();
-  const map: Record<string, { vi: string; en: string }> = {
-    name: { vi: "Tài khoản", en: "Account" },
-    account_type: { vi: "Loại ví", en: "Type" },
-    balance_original: { vi: "Số dư", en: "Balance" },
-    balance_base: { vi: "Quy đổi", en: "Converted" },
-    current_balance: { vi: "Số dư", en: "Balance" },
-    currency: { vi: "Tiền tệ", en: "Currency" },
-    currency_original: { vi: "Tiền tệ", en: "Currency" },
-    label: { vi: "Hạng mục", en: "Item" },
-    category_slug: { vi: "Danh mục", en: "Category" },
-    merchant: { vi: "Dịch vụ", en: "Service" },
-    merchant_raw_sanitized: { vi: "Nơi chi", en: "Merchant" },
-    merchant_normalized: { vi: "Nơi chi", en: "Merchant" },
-    net_spending: { vi: "Đã chi", en: "Spent" },
-    total_original: { vi: "Nguyên tệ", en: "Original" },
-    total_base: { vi: "Quy đổi", en: "Total" },
-    total_amount_base: { vi: "Tổng chi", en: "Total" },
-    amount_original: { vi: "Số tiền", en: "Amount" },
-    amount_base: { vi: "Quy đổi", en: "Converted" },
-    share_pct: { vi: "Tỷ trọng", en: "Share" },
-    transaction_count: { vi: "Số GD", en: "Count" },
-    tx_count: { vi: "Số GD", en: "Count" },
-    cadence: { vi: "Chu kỳ", en: "Cycle" },
-    average_amount_original: { vi: "Mức phí", en: "Amount" },
-    predicted_next_due_date: { vi: "Gia hạn", en: "Next due" },
-  };
-  const found = map[key];
-  if (found) return found[lang];
-  return col.replace(/_/g, " ");
+const HOUR_BLOCK_VI: Record<string, string> = {
+  "Morning (05:00-10:59)": "Sáng (05:00–10:59)",
+  "Lunch (11:00-14:59)": "Trưa (11:00–14:59)",
+  "Afternoon (15:00-17:59)": "Chiều (15:00–17:59)",
+  "Evening (18:00-22:59)": "Tối (18:00–22:59)",
+  "Late Night (23:00-04:59)": "Đêm (23:00–04:59)",
+};
+
+function formatCompactDate(raw: string, tz: string, includeTime: boolean): string {
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const [, mm, dd] = trimmed.split("-");
+    return `${dd}/${mm}`;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return trimmed;
+  }
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: tz || "Asia/Tokyo",
+      day: "2-digit",
+      month: "2-digit",
+      ...(includeTime ? { hour: "2-digit", minute: "2-digit", hour12: false } : {}),
+    }).formatToParts(parsed);
+    const map: Record<string, string> = {};
+    for (const p of parts) {
+      map[p.type] = p.value;
+    }
+    const base = `${map.day ?? ""}/${map.month ?? ""}`;
+    if (includeTime && map.hour && map.minute) {
+      return `${base} ${map.hour}:${map.minute}`;
+    }
+    return base || trimmed;
+  } catch {
+    return trimmed.slice(0, includeTime ? 16 : 10);
+  }
 }
 
-function formatCell(
-  col: string,
+function buildFallbackColumnMeta(col: string, baseCurrency: string): TableColumnMeta {
+  const low = col.toLowerCase();
+  if (low === "category_slug" || low === "category") {
+    return { key: col, label_vi: "Danh mục", label_en: "Category", kind: "category" };
+  }
+  if (low === "tx_type") {
+    return { key: col, label_vi: "Loại GD", label_en: "Type", kind: "tx_type" };
+  }
+  if (low.includes("pct") || low.includes("share")) {
+    return { key: col, label_vi: "Tỷ trọng", label_en: "Share", kind: "percent" };
+  }
+  if (low.includes("count") || low === "days" || low === "days_in_range") {
+    return { key: col, label_vi: "Số GD", label_en: "Count", kind: "count" };
+  }
+  if (low === "occurred_at" || low === "created_at") {
+    return { key: col, label_vi: "Thời gian", label_en: "Time", kind: "datetime" };
+  }
+  if (low === "occurred_date" || low === "date" || low.endsWith("_date")) {
+    return { key: col, label_vi: "Ngày", label_en: "Date", kind: "date" };
+  }
+  if (
+    low.includes("amount") ||
+    low.includes("total") ||
+    low.includes("balance") ||
+    low.includes("spent") ||
+    low.includes("net")
+  ) {
+    return {
+      key: col,
+      label_vi: "Số tiền",
+      label_en: "Amount",
+      kind: "money",
+      currency: baseCurrency,
+    };
+  }
+  return {
+    key: col,
+    label_vi: col.replace(/_/g, " "),
+    label_en: col.replace(/_/g, " "),
+    kind: "text",
+  };
+}
+
+function formatTypedCell(
+  colMeta: TableColumnMeta,
   val: unknown,
   row: Record<string, unknown>,
   baseCcy: string,
+  tz: string,
   lang: Lang,
   categories?: CategoryItem[]
 ): string {
-  if (val === null || val === undefined) return "—";
-  const lower = col.toLowerCase();
+  if (val === null || val === undefined || val === "") return "—";
+  const strVal = String(val);
+  const lowKey = colMeta.key.toLowerCase();
 
-  if (lower === "category_slug") {
-    return resolveCategoryLabel(String(val), lang, categories);
+  if (colMeta.kind === "category") {
+    return resolveCategoryLabel(strVal, lang, categories);
   }
-  if (lower === "label") {
-    return resolveCategoryLabel(String(val), lang, categories);
+  if (colMeta.kind === "tx_type") {
+    const ttMap: Record<string, { vi: string; en: string }> = {
+      expense: { vi: "Chi tiêu", en: "Expense" },
+      income: { vi: "Thu nhập", en: "Income" },
+      transfer: { vi: "Chuyển khoản", en: "Transfer" },
+      refund: { vi: "Hoàn tiền / P2P nhận", en: "Refund / P2P In" },
+      adjustment: { vi: "Điều chỉnh", en: "Adjustment" },
+    };
+    const found = ttMap[strVal.toLowerCase()];
+    return found ? found[lang] : strVal;
   }
-  if (lower === "account_type") {
-    return localizeAccountType(String(val), lang);
+  if (colMeta.kind === "percent") {
+    const n = Number.parseFloat(strVal.replace("%", ""));
+    if (!Number.isFinite(n)) return strVal;
+    const formatted = n.toFixed(1).replace(/\.0$/, "");
+    return `${formatted}%`;
   }
-  if (lower === "cadence") {
-    return localizeCadence(String(val), lang);
+  if (colMeta.kind === "count") {
+    const n = Number.parseFloat(strVal.replace(/,/g, ""));
+    return Number.isFinite(n) ? Math.round(n).toLocaleString("en-US") : strVal;
   }
-  if (lower.includes("share_pct")) {
-    const n = Number.parseFloat(String(val));
-    return Number.isFinite(n) ? `${n.toFixed(1)}%` : `${val}%`;
+  if (colMeta.kind === "money") {
+    // Already preformatted string with currency symbol -> return directly
+    if (/^[+-]?[¥￥₫$€£]/.test(strVal.trim())) {
+      return strVal;
+    }
+    const rowCcy = String(
+      colMeta.currency ?? row.currency ?? row.currency_original ?? baseCcy
+    );
+    return formatMoney(strVal, rowCcy);
   }
-  if (
-    lower.includes("amount_base") ||
-    lower.includes("total_base") ||
-    lower === "balance_base"
-  ) {
-    return formatMoney(String(val), baseCcy);
+  if (colMeta.kind === "date") {
+    return formatCompactDate(strVal, tz, false);
   }
-  if (
-    lower.includes("amount_original") ||
-    lower === "total_original" ||
-    lower === "net_spending" ||
-    lower === "balance_original" ||
-    lower === "current_balance" ||
-    lower === "average_amount_original"
-  ) {
-    const rowCcy = String(row.currency ?? row.currency_original ?? baseCcy);
-    return formatMoney(String(val), rowCcy);
+  if (colMeta.kind === "datetime") {
+    return formatCompactDate(strVal, tz, true);
   }
-  return String(val);
+
+  // Domain-friendly text normalizations
+  if (lowKey === "account_type") {
+    return localizeAccountType(strVal, lang);
+  }
+  if (lowKey === "cadence") {
+    return localizeCadence(strVal, lang);
+  }
+  if (lang === "vi") {
+    const wd = WEEKDAY_VI[strVal.trim().toLowerCase()];
+    if (wd) return wd;
+    const hb = HOUR_BLOCK_VI[strVal.trim()];
+    if (hb) return hb;
+  }
+  if (lowKey === "label") {
+    return resolveCategoryLabel(strVal, lang, categories);
+  }
+  return strVal;
 }
 
 export function GroundedTableCard({
   columns,
   rows,
+  schema,
   baseCurrency,
+  timezone = "Asia/Tokyo",
   categories,
 }: GroundedTableCardProps) {
   const { lang, pick } = useI18n();
-  if (columns.length === 0 || rows.length === 0) return null;
+  const [expanded, setExpanded] = useState(false);
 
-  // Omit redundant `currency` column when currency symbols (¥, ₫, $) are already formatted in amount cells
-  const hasFormattedAmountCol = columns.some((c) => AMOUNT_COLUMNS.has(c.toLowerCase()));
-  const displayColumns = hasFormattedAmountCol
-    ? columns.filter((c) => c.toLowerCase() !== "currency")
-    : columns;
+  if (rows.length === 0) return null;
+
+  const resolvedCols: TableColumnMeta[] =
+    schema && schema.length > 0
+      ? schema.filter((c) => !HIDDEN_ID_COLUMNS.has(c.key.toLowerCase()))
+      : columns
+          .filter((c) => !HIDDEN_ID_COLUMNS.has(c.toLowerCase()))
+          .map((c) => buildFallbackColumnMeta(c, baseCurrency));
+
+  if (resolvedCols.length === 0) return null;
+
+  const hasMore = rows.length > DEFAULT_VISIBLE_ROWS;
+  const visibleRows = expanded ? rows : rows.slice(0, DEFAULT_VISIBLE_ROWS);
 
   return (
     <div
@@ -144,7 +247,10 @@ export function GroundedTableCard({
           {pick("BẢNG CHI TIẾT", "DETAIL TABLE")}
         </span>
         <span className="font-mono text-[10px] text-[var(--fg-muted)]">
-          {pick(`${rows.length} dòng`, `${rows.length} row${rows.length !== 1 ? "s" : ""}`)}
+          {pick(
+            `${rows.length} dòng`,
+            `${rows.length} row${rows.length !== 1 ? "s" : ""}`
+          )}
         </span>
       </div>
 
@@ -153,36 +259,60 @@ export function GroundedTableCard({
         <table className="w-full border-collapse text-left text-[11px]">
           <thead>
             <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50">
-              {displayColumns.map((col) => {
-                const isNum = NUMERIC_COLUMNS.has(col.toLowerCase());
+              {resolvedCols.map((col, cIdx) => {
+                const isNum =
+                  col.kind === "money" ||
+                  col.kind === "percent" ||
+                  col.kind === "count";
                 return (
                   <th
-                    key={col}
+                    key={col.key}
                     className={`whitespace-nowrap px-2.5 py-2 text-[10px] font-semibold uppercase tracking-[0.06em] text-[var(--fg-muted)] ${
                       isNum ? "text-right" : "text-left"
+                    } ${
+                      cIdx === 0
+                        ? "sticky left-0 z-10 bg-[var(--bg-elevated)]"
+                        : ""
                     }`}
                   >
-                    {humanizeColumnHeader(col, lang)}
+                    {lang === "vi" ? col.label_vi : col.label_en}
                   </th>
                 );
               })}
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border-hairline)] bg-[var(--bg-surface)]">
-            {rows.slice(0, 12).map((row, rIdx) => (
+            {visibleRows.map((row, rIdx) => (
               <tr key={rIdx}>
-                {displayColumns.map((col) => {
-                  const isNum = NUMERIC_COLUMNS.has(col.toLowerCase());
+                {resolvedCols.map((col, cIdx) => {
+                  const isNum =
+                    col.kind === "money" ||
+                    col.kind === "percent" ||
+                    col.kind === "count";
+                  const cellText = formatTypedCell(
+                    col,
+                    row[col.key],
+                    row,
+                    baseCurrency,
+                    timezone,
+                    lang,
+                    categories
+                  );
                   return (
                     <td
-                      key={col}
+                      key={col.key}
+                      title={cellText.length > 28 ? cellText : undefined}
                       className={`whitespace-nowrap px-2.5 py-2 text-[var(--fg-primary)] ${
                         isNum
-                          ? "money-num text-right font-medium"
-                          : "font-sans text-left"
+                          ? "money-num text-right font-medium tabular-nums"
+                          : "font-sans text-left max-w-[180px] truncate"
+                      } ${
+                        cIdx === 0
+                          ? "sticky left-0 bg-[var(--bg-surface)] font-medium"
+                          : ""
                       }`}
                     >
-                      {formatCell(col, row[col], row, baseCurrency, lang, categories)}
+                      {cellText}
                     </td>
                   );
                 })}
@@ -191,6 +321,30 @@ export function GroundedTableCard({
           </tbody>
         </table>
       </div>
+
+      {hasMore && (
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          data-testid="grounded-table-expand-btn"
+          className="flex min-h-[38px] w-full items-center justify-center gap-1.5 border-t border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 text-[11px] font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+        >
+          {expanded ? (
+            <>
+              <ChevronUp className="h-3.5 w-3.5" />
+              {pick("Thu gọn", "Show less")}
+            </>
+          ) : (
+            <>
+              <ChevronDown className="h-3.5 w-3.5" />
+              {pick(
+                `Xem tất cả ${rows.length} dòng`,
+                `Show all ${rows.length} rows`
+              )}
+            </>
+          )}
+        </button>
+      )}
     </div>
   );
 }
