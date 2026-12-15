@@ -98,14 +98,42 @@ jobs:
             --report-path evals/reports/latest.md \
             $EXTRA_ARGS
 
-      - name: Publish benchmark summary to GitHub Step Summary
-        if: always() && hashFiles('evals/reports/latest.md') != ''
-        run: cat evals/reports/latest.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Run ADR-001 Unseen-Bank & Verifier Release Gate
+        run: |
+          MODE="${{ inputs.mode || 'offline' }}"
+          backend/.venv/bin/python -m evals.unseen_bank_eval \
+            --mode "$MODE" \
+            --report-path evals/reports/unseen_bank_eval_latest.md
 
-      - name: Upload evals/reports/latest.md artifact
+      - name: Run ADR-002 Copilot v2.1 Golden Evaluation Gate
+        run: |
+          MODE="${{ inputs.mode || 'offline' }}"
+          backend/.venv/bin/python -m evals.copilot_v2_eval \
+            --mode "$MODE" \
+            --engine v2
+
+      - name: Publish benchmark summary to GitHub Step Summary
+        if: always() && (hashFiles('evals/reports/latest.md') != '' || hashFiles('evals/reports/unseen_bank_eval_latest.md') != '' || hashFiles('evals/reports/copilot_v2_latest.md') != '')
+        run: |
+          if [ -f evals/reports/copilot_v2_latest.md ]; then
+            cat evals/reports/copilot_v2_latest.md >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f evals/reports/unseen_bank_eval_latest.md ]; then
+            cat evals/reports/unseen_bank_eval_latest.md >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f evals/reports/latest.md ]; then
+            cat evals/reports/latest.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload eval reports artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: anflow-eval-report-${{ inputs.mode || 'offline' }}
-          path: evals/reports/latest.md
-          if-no-files-found: error
+          path: |
+            evals/reports/latest.md
+            evals/reports/unseen_bank_eval_latest.md
+            evals/reports/copilot_v2_latest.md
+          if-no-files-found: warn

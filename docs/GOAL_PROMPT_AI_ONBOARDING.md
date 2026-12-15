@@ -1,5 +1,7 @@
 # Phiên `/goal` #4.6 — AI-Native Reverse Onboarding ("Học Lịch Sử → Tự Setup") & Paycheck-Cycle Safe-to-Spend
 
+> **[Historical Archive — Milestone 4.6 Completed & Evolved]:** Guest-first zero-login-wall (`POST /api/v1/auth/guest`), Paycheck-Cycle Safe-to-Spend và deterministic `OnboardingProfiler` đã được triển khai. Luồng UI 2 bước (`QuickOnboardingCard`, `OnboardingChecklistCard`) sau đó đã tiến hóa thành **Full-Screen Conversational Onboarding (`AdaptiveOnboardingAgent` + 6-node `OnboardingConversationalGraph`, `/api/v1/onboarding/agent/*`)**. Xem đặc tả hiện hành tại [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) và [`DESIGN.md`](../DESIGN.md).
+
 > **Co-designed via `/grill-me` (8 locked product decisions):**
 > 1. **Core Aha! Moment:** Reverse AI Onboarding — instead of filling out empty forms, users drop their real history (`PayPay`/`VCB`/`MUFG`/`MoMo` screenshots, Shift-JIS/UTF-8 CSV/PDF statements, 10s voice, or 1-tap customizable quick-text bio) and AnFlow learns their wallets, payday, fixed bills, spending habits, and savings plan automatically.
 > 2. **Multi-Channel 1-Place Input:** 1–5 history screenshots OR CSV/PDF statements OR 10s voice OR quiet-mode quick-text with 1-tap JP/VN starter templates (usable silently on a Tokyo train or at work).

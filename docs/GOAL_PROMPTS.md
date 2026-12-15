@@ -1,5 +1,7 @@
 # AnFlow — 4 Phiên `/goal` Triển khai Chuẩn Production
 
+> **[Historical Archive — Milestones 1–4 Completed]:** Tài liệu này lưu lại 4 prompt `/goal` ban đầu của V1 (Milestones 1–4). Kiến trúc và giao diện hiện tại đã tiến hóa sang **2-tab AI-first PWA**, **Conversational Onboarding**, **ADR-001** (bỏ `batch_screenshot`, thay bằng Universal Statements + Verifier) và **ADR-002** (Copilot v2.1). Xem tài liệu sống hiện hành tại [`docs/ARCHITECTURE.md`](ARCHITECTURE.md), [`DESIGN.md`](../DESIGN.md), [`ADR-001`](adr/ADR-001-universal-ingestion-and-semantic-resolution.md) và [`ADR-002`](adr/ADR-002-copilot-v2-architecture.md).
+
 > **Cách dùng:**
 > 1. Mở **một session Antigravity mới** trong workspace `/Users/user/Development/personal-finance-agent`.
 > 2. Gõ `/goal` và dán nguyên nội dung **Phiên tương ứng** bên dưới (làm tuần tự Phiên 1 → 2 → 3 → 4).

@@ -1,5 +1,7 @@
 # Phiên `/goal` #4.5 — Consumer-First UX, Full Vietnamese i18n (`VI` / `EN`) & Separation of Technical Telemetry
 
+> **[Historical Archive — Milestone 4.5 Completed & Superseded in Part]:** Prompt này đã được triển khai (VI/EN i18n, tách biệt telemetry `isSandbox`, định dạng tiền tệ tự nhiên, sửa layout mobile `390×844`). Các phiên sau đó tiếp tục hợp nhất 3 tab (`Flow`/`Capture`/`Analyst`) thành **2 tab AI-first (`Trợ lí AI` + `Dòng tiền`)** và chuyển cài đặt vào `SettingsDrawer`. Xem đặc tả UI hiện hành tại [`DESIGN.md`](../DESIGN.md).
+
 > **Context:** Visual browser audit on `http://localhost:3000` (`390×844` mobile viewport) from the perspective of a **first-time Vietnamese end-user who has never used a personal finance app before** confirmed that while the **Nothing OS × Calm Tokyo Fintech** visual aesthetic is strong, the current frontend feels built for an AI systems engineer rather than a real consumer (almost 100% English, heavy backend/AI jargon on every screen, English 4-decimal AI replies to Vietnamese questions, and several mobile layout overlaps).
 >
 > **How to use:** Open a **new Antigravity session** in `/Users/user/Development/personal-finance-agent`, type `/goal`, and paste the prompt block below.
