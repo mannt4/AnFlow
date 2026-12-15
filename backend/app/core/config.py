@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     llm_fallback_tier1_model: str = "openai/gpt-4o-mini"
     llm_fallback_tier2_model: str = "openai/gpt-4o"
     llm_embedding_model: str = "gemini/gemini-embedding-001"
+    llm_onboarding_extractor_model: str | None = None
+    llm_onboarding_planner_model: str | None = None
     llm_request_timeout_seconds: int = Field(default=45, ge=5, le=300)
     llm_max_retries: int = Field(default=2, ge=0, le=5)
 
@@ -61,12 +63,15 @@ class Settings(BaseSettings):
     # Pillar 2 & 3 Intelligence / HITL thresholds
     hitl_confidence_threshold: float = Field(default=0.80, ge=0.0, le=1.0)
     fx_transfer_tolerance_pct: float = Field(default=0.05, ge=0.001, le=0.25)
+    resolution_mode: Literal["hybrid", "llm_first"] = "hybrid"
 
     # Multi-Currency FX Provider
     fx_provider_url: str = "https://open.er-api.com/v6/latest"
     fx_allow_live_fetch: bool = False
 
     # Pillar 4 Safe SQL & Agent guardrails
+    copilot_engine: Literal["v1", "v2"] = "v2"
+    copilot_v2_max_steps: int = Field(default=5, ge=2, le=10)
     safe_sql_statement_timeout_ms: int = Field(default=3000, ge=100, le=30000)
     safe_sql_max_limit: int = Field(default=100, ge=1, le=100)
     safe_sql_max_repair_attempts: int = Field(default=2, ge=0, le=5)

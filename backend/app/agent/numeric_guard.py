@@ -65,6 +65,19 @@ def _to_decimal_safe(raw: str, *, is_vnd_dot: bool = False) -> Decimal | None:
         return None
 
 
+_NON_GROUNDING_KEYS: frozenset[str] = frozenset(
+    {
+        "error",
+        "warning",
+        "rejected_operations",
+        "ungrounded_operands",
+        "diagnostic_hint",
+        "sql",
+        "validation_log",
+    }
+)
+
+
 def _collect_grounded_decimals(obj: Any, acc: set[Decimal]) -> None:
     if obj is None or isinstance(obj, bool):
         return
@@ -97,7 +110,9 @@ def _collect_grounded_decimals(obj: Any, acc: set[Decimal]) -> None:
                     acc.add(abs(parsed))
         return
     if isinstance(obj, dict):
-        for val in obj.values():
+        for key, val in obj.items():
+            if str(key) in _NON_GROUNDING_KEYS:
+                continue
             _collect_grounded_decimals(val, acc)
         return
     if isinstance(obj, (list, tuple, set)):

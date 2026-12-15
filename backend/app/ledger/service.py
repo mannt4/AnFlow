@@ -19,6 +19,16 @@ from app.ledger.fx_service import FxService, quantize_money
 
 _CARD_DIGITS_RE = re.compile(r"(\d{4})")
 
+NON_EXPENSE_CATEGORY_SLUGS: frozenset[str] = frozenset(
+    {
+        "internal_transfer",
+        "card_repayment",
+        "ewallet_topup",
+        "investment_savings",
+        "p2p_settlement",
+    }
+)
+
 
 def resolve_user_tz(tz_name: str | None) -> ZoneInfo:
     """Resolve user timezone safely, defaulting to Asia/Tokyo."""
@@ -64,15 +74,31 @@ class SpendingGroupBucket(BaseModel):
     share_pct: Decimal
 
 
+class CategoryBreakdownItem(BaseModel):
+    """Decimal-exact category slice for Donut chart & Accordion breakdown."""
+
+    category_slug: str
+    name_vi: str
+    name_en: str
+    icon: str = "tag"
+    total_base: Decimal
+    share_pct: Decimal
+    tx_count: int
+
+
 class SpendingBreakdownResult(BaseModel):
     """Exact Decimal spending breakdown excluding transfers, adjustments, and merged duplicates."""
 
     user_id: uuid.UUID
+    period: Literal["current_cycle", "previous_cycle", "custom"] = "custom"
     start_date: date
     end_date: date
+    cycle_start_date: date
+    cycle_end_date: date
     group_by: Literal["category", "merchant", "currency", "day"]
     currency_mode: Literal["base", "original"]
     base_currency: str
+    total_spent_base: Decimal
     total_gross_expense_base: Decimal
     total_refunds_base: Decimal
     total_net_spending_base: Decimal
@@ -81,7 +107,9 @@ class SpendingBreakdownResult(BaseModel):
     excluded_duplicates_count: int
     excluded_adjustments_count: int
     excluded_trip_accounts_count: int = 0
+    excluded_non_expense_count: int = 0
     buckets: list[SpendingGroupBucket] = Field(default_factory=list)
+    categories: list[CategoryBreakdownItem] = Field(default_factory=list)
 
 
 class LedgerService:
@@ -165,6 +193,8 @@ class LedgerService:
         group_by: Literal["category", "merchant", "currency", "day"] = "category",
         currency_mode: Literal["base", "original"] = "base",
         include_trip_accounts: bool = False,
+        exclude_non_expense: bool = True,
+        period: Literal["current_cycle", "previous_cycle", "custom"] = "custom",
     ) -> SpendingBreakdownResult:
         """Aggregate spending in user's local timezone excluding transfers/adjustments/dups."""
         user_row = (
@@ -207,6 +237,7 @@ class LedgerService:
         excluded_duplicates = 0
         excluded_adjustments = 0
         excluded_trip = 0
+        excluded_non_expense = 0
 
         # Group key: (key, label, currency)
         gross_map: dict[tuple[str, str, str], Decimal] = defaultdict(lambda: Decimal("0.0000"))
@@ -214,21 +245,41 @@ class LedgerService:
         count_map: dict[tuple[str, str, str], int] = defaultdict(int)
         base_net_map: dict[tuple[str, str, str], Decimal] = defaultdict(lambda: Decimal("0.0000"))
 
+        # Category-level Decimal totals (always populated for Donut + Accordion)
+        cat_total_map: dict[str, Decimal] = defaultdict(lambda: Decimal("0.0000"))
+        cat_count_map: dict[str, int] = defaultdict(int)
+        cat_meta_map: dict[str, tuple[str, str, str]] = {}
+
         for tx in tx_rows:
             if tx.status == "merged_duplicate":
                 excluded_duplicates += 1
                 continue
             if tx.tx_type == "transfer":
                 excluded_transfers += 1
+                excluded_non_expense += 1
                 continue
             if tx.tx_type == "adjustment":
                 excluded_adjustments += 1
-                continue
-            if tx.tx_type not in ("expense", "refund"):
+                excluded_non_expense += 1
                 continue
             if not include_trip_accounts and tx.account_id in trip_account_ids:
                 excluded_trip += 1
                 continue
+
+            cat = cats.get(tx.category_id) if tx.category_id else None
+            cat_slug = cat.slug if cat else "other_expense"
+
+            if exclude_non_expense:
+                if tx.tx_type != "expense":
+                    if tx.tx_type == "refund":
+                        excluded_non_expense += 1
+                    continue
+                if cat_slug in NON_EXPENSE_CATEGORY_SLUGS:
+                    excluded_non_expense += 1
+                    continue
+            else:
+                if tx.tx_type not in ("expense", "refund"):
+                    continue
 
             amt_base = quantize_money(Decimal(tx.amount_base))
             amt_display = (
@@ -236,9 +287,13 @@ class LedgerService:
             )
             display_ccy = base_currency if currency_mode == "base" else tx.currency_original.upper()
 
+            if cat is not None:
+                cat_meta_map[cat_slug] = (cat.name_vi, cat.name_en, cat.icon)
+            elif cat_slug not in cat_meta_map:
+                cat_meta_map[cat_slug] = ("Khác", "Other", "tag")
+
             if group_by == "category":
-                cat = cats.get(tx.category_id) if tx.category_id else None
-                g_key = cat.slug if cat else "other_expense"
+                g_key = cat_slug
                 g_label = cat.name_en if cat else "Uncategorized"
             elif group_by == "merchant":
                 merch = (tx.merchant_normalized or tx.merchant_raw_sanitized).strip()
@@ -260,15 +315,18 @@ class LedgerService:
             bucket_id = (g_key, g_label, display_ccy)
             count_map[bucket_id] += 1
             tx_count += 1
+            cat_count_map[cat_slug] += 1
 
             if tx.tx_type == "expense":
                 total_gross_base += amt_base
                 gross_map[bucket_id] += amt_display
                 base_net_map[bucket_id] += amt_base
+                cat_total_map[cat_slug] += amt_base
             else:
                 total_refunds_base += amt_base
                 refund_map[bucket_id] += amt_display
                 base_net_map[bucket_id] -= amt_base
+                cat_total_map[cat_slug] -= amt_base
 
         total_gross_base = quantize_money(total_gross_base)
         total_refunds_base = quantize_money(total_refunds_base)
@@ -301,13 +359,40 @@ class LedgerService:
 
         buckets.sort(key=lambda b: b.net_spending, reverse=True)
 
+        categories_out: list[CategoryBreakdownItem] = []
+        for c_slug, c_total_raw in cat_total_map.items():
+            c_total = quantize_money(c_total_raw)
+            name_vi, name_en, icon = cat_meta_map.get(c_slug, ("Khác", "Other", "tag"))
+            if total_net_base > Decimal("0"):
+                c_share = (c_total * Decimal("100") / total_net_base).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+            else:
+                c_share = Decimal("0.00")
+            categories_out.append(
+                CategoryBreakdownItem(
+                    category_slug=c_slug,
+                    name_vi=name_vi,
+                    name_en=name_en,
+                    icon=icon,
+                    total_base=c_total,
+                    share_pct=c_share,
+                    tx_count=cat_count_map[c_slug],
+                )
+            )
+        categories_out.sort(key=lambda c: c.total_base, reverse=True)
+
         return SpendingBreakdownResult(
             user_id=user_id,
+            period=period,
             start_date=start_date,
             end_date=end_date,
+            cycle_start_date=start_date,
+            cycle_end_date=end_date,
             group_by=group_by,
             currency_mode=currency_mode,
             base_currency=base_currency,
+            total_spent_base=total_net_base,
             total_gross_expense_base=total_gross_base,
             total_refunds_base=total_refunds_base,
             total_net_spending_base=total_net_base,
@@ -316,5 +401,7 @@ class LedgerService:
             excluded_duplicates_count=excluded_duplicates,
             excluded_adjustments_count=excluded_adjustments,
             excluded_trip_accounts_count=excluded_trip,
+            excluded_non_expense_count=excluded_non_expense,
             buckets=buckets,
+            categories=categories_out,
         )

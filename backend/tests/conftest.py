@@ -26,6 +26,7 @@ def test_settings() -> Settings:
     return Settings(
         app_env="test",
         llm_mode="mock",
+        copilot_engine="v1",
         webhook_hmac_secret="test-hmac-secret-anflow-milestone1",
         template_shadow_required_passes=2,
         langfuse_public_key=None,

@@ -191,6 +191,7 @@ class Transaction(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     merchant_raw_sanitized: Mapped[str] = mapped_column(String(255), nullable=False)
     merchant_normalized: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    canonical_brand: Mapped[str | None] = mapped_column(String(120), nullable=True)
     category_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("categories.id", ondelete="SET NULL"), nullable=True
     )
@@ -245,6 +246,7 @@ class Transaction(Base):
         ),
         Index("ix_transactions_user_occurred_at", "user_id", "occurred_at"),
         Index("ix_transactions_user_status", "user_id", "status"),
+        Index("ix_transactions_user_canonical_brand", "user_id", "canonical_brand"),
     )
 
 
@@ -318,6 +320,69 @@ class CategoryMemory(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class MerchantEntityMemory(Base):
+    """Unified RLS-enforced merchant entity & cross-lingual alias memory (pgvector 768-dim)."""
+
+    __tablename__ = "merchant_entity_memory"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    merchant_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    canonical_brand: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    display_label: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    aliases_json: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    excluded_brands_json: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    semantic_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("categories.id", ondelete="SET NULL"), nullable=True
+    )
+    tx_type_hint: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    embedding: Mapped[list[float]] = mapped_column(Vector(768), nullable=False)
+    source: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="llm_ingestion", server_default=text("'llm_ingestion'")
+    )
+    confidence: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.9, server_default=text("0.9")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "source IN ('user_taught', 'brand_lexicon', 'llm_ingestion', 'backfill')",
+            name="ck_merchant_entity_memory_source",
+        ),
+        CheckConstraint(
+            "tx_type_hint IS NULL OR tx_type_hint IN "
+            "('expense', 'income', 'transfer', 'refund', 'adjustment')",
+            name="ck_merchant_entity_memory_tx_type_hint",
+        ),
+        Index(
+            "uq_merchant_entity_memory_user_key",
+            "user_id",
+            "merchant_key",
+            unique=True,
+        ),
+        Index(
+            "ix_merchant_entity_memory_user_brand",
+            "user_id",
+            "canonical_brand",
+        ),
     )
 
 
@@ -514,6 +579,9 @@ class AgentThread(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    working_memory_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -546,6 +614,9 @@ class AgentMessage(Base):
     payload_json: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
+    seq_num: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -556,6 +627,7 @@ class AgentMessage(Base):
             name="ck_agent_messages_role",
         ),
         Index("ix_agent_messages_thread_created", "thread_id", "created_at"),
+        Index("ix_agent_messages_thread_seq", "thread_id", "seq_num"),
     )
 
 
@@ -598,7 +670,8 @@ class AgentActionProposal(Base):
         CheckConstraint(
             "action_type IN ("
             "'log_transaction', 'update_transaction', "
-            "'upsert_fixed_obligation', 'update_budget_profile')",
+            "'upsert_fixed_obligation', 'update_budget_profile', 'import_statement', "
+            "'teach_merchant_rule', 'reconcile_account_balance')",
             name="ck_agent_action_proposals_action_type",
         ),
         CheckConstraint(
@@ -613,4 +686,31 @@ class AgentActionProposal(Base):
             "idempotency_key",
             unique=True,
         ),
+    )
+
+
+class TabularSchemaSpecRecord(Base):
+    """Shared, strictly PII-free persisted cache of resolved tabular `CsvSchemaSpec` layouts."""
+
+    __tablename__ = "tabular_schema_specs"
+
+    header_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    profile_source: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="llm_1shot_schema",
+        server_default=text("'llm_1shot_schema'"),
+    )
+    schema_spec_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    hit_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
+    verified_pass_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )

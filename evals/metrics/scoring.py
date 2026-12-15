@@ -449,4 +449,52 @@ def evaluate_regression_gates(summary: dict[str, Any]) -> list[GateCheck]:
             )
         )
 
+    if "onboarding_agent" in summary:
+        ob = summary["onboarding_agent"]
+        slot_f1 = float(ob["slot_f1_pct"])
+        intent_acc = float(ob["intent_accuracy_pct"])
+        turn_eff = float(ob["turn_efficiency_pass_pct"])
+        zero_halluc = float(ob["zero_hallucination_privacy_pct"])
+        chip_rel = float(ob["adaptive_chip_relevance_pct"])
+        gates.extend(
+            [
+                GateCheck(
+                    name="Onboarding Slot Extraction F1",
+                    target_display=">= 95.0%",
+                    measured_display=f"{slot_f1:.2f}%",
+                    passed=slot_f1 >= 95.0,
+                ),
+                GateCheck(
+                    name="Onboarding Intent Routing Accuracy",
+                    target_display=">= 95.0%",
+                    measured_display=f"{intent_acc:.2f}%",
+                    passed=intent_acc >= 95.0,
+                ),
+                GateCheck(
+                    name="Onboarding Turn Efficiency & Budget Discipline",
+                    target_display="100.0%",
+                    measured_display=(
+                        f"{turn_eff:.1f}% (avg {ob['mean_progress_turns']:.2f} turns, "
+                        f"fast-path {ob['fast_path_hit_pct']:.1f}%)"
+                    ),
+                    passed=turn_eff == 100.0,
+                ),
+                GateCheck(
+                    name="Onboarding Zero Numeric Hallucination & Privacy",
+                    target_display="100.0%",
+                    measured_display=(
+                        f"{zero_halluc:.1f}% ({ob['numeric_guard_failures']} ungrounded, "
+                        f"{ob['pii_leaks']} PII leaks)"
+                    ),
+                    passed=zero_halluc == 100.0,
+                ),
+                GateCheck(
+                    name="Onboarding Adaptive Chip Relevance",
+                    target_display=">= 90.0%",
+                    measured_display=f"{chip_rel:.1f}%",
+                    passed=chip_rel >= 90.0,
+                ),
+            ]
+        )
+
     return gates

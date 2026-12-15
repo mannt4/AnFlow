@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Protocol
@@ -33,6 +34,21 @@ class LLMUsage(BaseModel):
     estimated_cost_usd: Decimal = Field(default=Decimal("0.000000"))
 
 
+class ToolCall(BaseModel):
+    """Normalized provider-agnostic native LLM tool/function call."""
+
+    id: str
+    name: str
+    arguments_json: str = "{}"
+
+    def parse_arguments(self) -> dict[str, Any]:
+        try:
+            parsed = json.loads(self.arguments_json or "{}")
+            return parsed if isinstance(parsed, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+
+
 class LLMCompletionResult(BaseModel):
     content: str
     model: str
@@ -41,6 +57,8 @@ class LLMCompletionResult(BaseModel):
     usage: LLMUsage = Field(default_factory=LLMUsage)
     trace_id: str = ""
     used_fallback: bool = False
+    finish_reason: str | None = None
+    tool_calls: list[ToolCall] = Field(default_factory=list)
 
 
 class EmbeddingResult(BaseModel):
@@ -62,6 +80,8 @@ class LLMProviderProtocol(Protocol):
         messages: list[dict[str, Any]],
         tier: ModelTier,
         response_schema: dict[str, Any] | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
         temperature: float = 0.0,
         request_timeout_seconds: int = 45,
         api_key: str | None = None,

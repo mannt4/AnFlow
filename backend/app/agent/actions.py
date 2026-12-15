@@ -1,11 +1,12 @@
-"""Pillar 4 Strict Propose-then-Confirm Action Service (4 Typed HITL Write Tools).
+"""Pillar 4 Strict Propose-then-Confirm Action Service (7 Typed HITL Write Tools).
 
 Invariants:
 - 0% LLM direct DB writes: every write intent creates a server-persisted
   `AgentActionProposal` row (RLS-enforced, 30-minute TTL, deterministic idempotency key)
   with exact Python `Decimal` previews including Safe-to-Spend before -> after.
-- Ledger tables (`transactions`, `accounts`, `recurring_obligations`, `users`) are
-  mutated ONLY when the user explicitly calls Confirm on a valid pending proposal.
+- Ledger & memory tables (`transactions`, `accounts`, `recurring_obligations`, `users`,
+  `user_rules`, `merchant_entity_memory`) are mutated ONLY when the user explicitly calls
+  Confirm on a valid pending proposal.
 - Confirming the same proposal twice is 100% idempotent (zero duplicate transactions).
 - Cancelled or expired proposals are strictly rejected.
 """
@@ -15,7 +16,10 @@ from __future__ import annotations
 import calendar
 import hashlib
 import json
+import time
+import unicodedata
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Literal
@@ -30,11 +34,32 @@ from app.db.models import (
     Account,
     AgentActionProposal,
     Category,
+    IngestJob,
     RecurringObligation,
     Transaction,
     User,
+    UserRule,
+)
+from app.ingestion.schemas import (
+    ExtractedTransactionBatch,
+    ExtractedTransactionItem,
+    ExtractionTelemetry,
+)
+from app.ingestion.zengin import normalize_zengin_descriptor
+from app.intelligence.brand_lexicon import expand_brand_aliases, lookup_canonical_brand
+from app.intelligence.entity_resolver import (
+    MerchantEntityResolver,
+    build_entity_embedding_text,
+    normalize_entity_key,
+)
+from app.intelligence.memory import normalize_merchant_key
+from app.intelligence.semantic_staging import (
+    ResolvedStagedTransaction,
+    SemanticResolutionPipeline,
+    apply_role_and_category_overrides_to_staged,
 )
 from app.ledger.fx_service import FxService, quantize_money
+from app.ledger.reconciliation import GuiltFreeReconciler
 from app.ledger.safe_to_spend import (
     LIQUID_ACCOUNT_TYPES,
     SafeToSpendCalculator,
@@ -50,11 +75,27 @@ ActionType = Literal[
     "update_transaction",
     "upsert_fixed_obligation",
     "update_budget_profile",
+    "import_statement",
+    "teach_merchant_rule",
+    "reconcile_account_balance",
 ]
 ProposalStatus = Literal["pending", "confirmed", "cancelled", "expired"]
 PROPOSAL_TTL_MINUTES = 30
+CHAT_STATEMENT_STAGING_JOB_TYPE = "chat_statement_staging"
+STATEMENT_STAGING_TTL_HOURS = 24
 
 _ALLOWED_TX_TYPES: frozenset[str] = frozenset({"expense", "income", "transfer", "refund"})
+_QUICK_CATEGORY_CHOICES: tuple[str, ...] = (
+    "food_dining",
+    "groceries",
+    "convenience_store",
+    "shopping",
+    "transport",
+    "health_medical",
+    "entertainment",
+    "utilities",
+    "other_expense",
+)
 
 
 class ProposalNotFoundError(LookupError):
@@ -82,6 +123,7 @@ class ActionIntentPayload(BaseModel):
     occurred_at: str | None = None
     account_name: str | None = None
     note: str | None = None
+    source_channel: Literal["quick_text", "receipt_photo", "voice"] = "quick_text"
     # 2. update_transaction
     target_transaction_id: str | None = None
     search_query: str | None = None
@@ -102,6 +144,17 @@ class ActionIntentPayload(BaseModel):
     monthly_income_base: Decimal | None = None
     payday_day: int | None = None
     savings_goal_base: Decimal | None = None
+    # 5. teach_merchant_rule (Copilot v2 personal entity knowledge & negative-alias exclusion)
+    merchant_raw: str | None = None
+    canonical_brand: str | None = None
+    display_label: str | None = None
+    aliases: list[str] = Field(default_factory=list)
+    exclude_from_brand: str | None = None
+    semantic_note: str | None = None
+    apply_to_existing: bool = True
+    # 6. reconcile_account_balance (strict HITL balance adjustment)
+    account_id: str | None = None
+    actual_balance: Decimal | None = None
 
     @field_validator(
         "amount",
@@ -109,6 +162,7 @@ class ActionIntentPayload(BaseModel):
         "new_amount",
         "monthly_income_base",
         "savings_goal_base",
+        "actual_balance",
         mode="before",
     )
     @classmethod
@@ -346,14 +400,189 @@ def _daily_from_total(total: Decimal, days_remaining: int) -> Decimal:
     )
 
 
+_GENERIC_MERCHANT_SUBSTRINGS: frozenset[str] = frozenset(
+    {
+        "pay",
+        "gas",
+        "card",
+        "shop",
+        "store",
+        "mart",
+        "bank",
+        "atm",
+        "cafe",
+        "coffee",
+        "food",
+        "debit",
+        "credit",
+        "transfer",
+        "charge",
+        "online",
+        "market",
+        "super",
+        "energy",
+        "power",
+        "water",
+        "mobile",
+        "phone",
+        "net",
+        "web",
+        "app",
+        "co",
+        "inc",
+        "ltd",
+        "kk",
+        "payment",
+        "service",
+        "services",
+        "japan",
+        "tokyo",
+        "osaka",
+        "vietnam",
+        "money",
+        "cash",
+        "wallet",
+        "bill",
+        "fee",
+        "tax",
+        "rent",
+        "デビット",
+        "カード",
+        "ペイ",
+        "振込",
+        "支払",
+        "ガス",
+        "電気",
+        "水道",
+        "スーパー",
+        "ストア",
+        "ショップ",
+        "マート",
+        "カフェ",
+        "バンク",
+    }
+)
+
+
+def _is_specific_substring_token(token: str) -> bool:
+    """Block short/generic keywords (e.g. 'pay', 'gas', 'card') from broad substring matches."""
+    cleaned = unicodedata.normalize("NFKC", token or "").strip().lower()
+    if not cleaned or cleaned in _GENERIC_MERCHANT_SUBSTRINGS:
+        return False
+    # Non-ASCII CJK/Kana descriptors (e.g. 松屋, 一蘭, 二葉商事) are high-specificity at >= 2 chars
+    has_non_ascii = any(ord(ch) > 127 for ch in cleaned)
+    if has_non_ascii:
+        return len(cleaned) >= 2
+    # Latin/ASCII free substring matching requires >= 5 chars (short brands still match via
+    # exact/canonical_brand)
+    return len(cleaned) >= 5
+
+
+def _tx_matches_teach_target(
+    tx: Transaction,
+    *,
+    clean_target: str,
+    clean_brand: str | None = None,
+    is_exclusion: bool = False,
+) -> bool:
+    """4-axis normalized matcher for `teach_merchant_rule` (raw, normalized, canonical_brand,
+    Zengin)."""
+    target_low = clean_target.strip().lower()
+    target_nfkc = unicodedata.normalize("NFKC", clean_target).strip().lower()
+    target_key = normalize_entity_key(clean_target)
+    target_z = normalize_zengin_descriptor(clean_target).normalized_for_matching.strip().lower()
+
+    raw_str = tx.merchant_raw_sanitized or ""
+    norm_str = tx.merchant_normalized or ""
+    raw_low = raw_str.lower()
+    raw_nfkc = unicodedata.normalize("NFKC", raw_str).lower()
+    raw_key = normalize_entity_key(raw_str)
+    raw_z = normalize_zengin_descriptor(raw_str).normalized_for_matching.lower()
+
+    norm_nfkc = unicodedata.normalize("NFKC", norm_str).lower() if norm_str else ""
+    norm_key = normalize_entity_key(norm_str) if norm_str else ""
+
+    # Effective canonical brand(s) of the ledger row (DB column + live $0 lexicon so legacy brand
+    # aliases align)
+    row_brands_low: set[str] = set()
+    if tx.canonical_brand and tx.canonical_brand.strip():
+        row_brands_low.add(tx.canonical_brand.strip().lower())
+    lex_row = lookup_canonical_brand(raw_str, currency=tx.currency_original, tx_type=tx.tx_type)
+    if lex_row and lex_row.canonical_brand:
+        row_brands_low.add(lex_row.canonical_brand.strip().lower())
+
+    # Exact raw / normalized / entity-key match always wins (works for both teach & exclusion)
+    if (
+        raw_low == target_low
+        or raw_nfkc == target_nfkc
+        or (target_key and raw_key == target_key)
+        or (norm_nfkc and norm_nfkc == target_nfkc)
+        or (target_key and norm_key and norm_key == target_key)
+    ):
+        return True
+
+    if is_exclusion:
+        # Exclusions must stay laser-scoped to a specific descriptor (never widen to brand peers or
+        # generic words)
+        return bool(
+            _is_specific_substring_token(target_nfkc)
+            and (
+                target_low in raw_low
+                or target_nfkc in raw_nfkc
+                or (target_key and target_key in raw_key)
+            )
+        )
+
+    # Collect target canonical brands from clean_target, clean_brand, and $0 brand lexicon
+    brand_targets_low: set[str] = set()
+    if clean_brand and clean_brand.strip():
+        brand_targets_low.add(clean_brand.strip().lower())
+    exp_brand, _ = expand_brand_aliases(clean_target)
+    if exp_brand:
+        brand_targets_low.add(exp_brand.strip().lower())
+    lex_t = lookup_canonical_brand(clean_target)
+    if lex_t and lex_t.canonical_brand:
+        brand_targets_low.add(lex_t.canonical_brand.strip().lower())
+
+    # Axis 3: Direct canonical brand match (e.g. target="Octopus Energy" -> "デビット１６
+    # ＯＣＴＯＰＵＳ")
+    if row_brands_low and (
+        target_nfkc in row_brands_low or bool(row_brands_low & brand_targets_low)
+    ):
+        return True
+
+    # Negative-trap guard: never let loose substring match hijack a DIFFERENT known canonical brand
+    # (e.g. teaching "Matsuya" must NEVER retroactively overwrite "松屋銀座" / "Matsuya Ginza")
+    if row_brands_low and brand_targets_low and not (row_brands_low & brand_targets_low):
+        return False
+
+    # Axis 1, 2 & 4: Normalized substring match ONLY for sufficiently specific tokens
+    return bool(
+        _is_specific_substring_token(target_nfkc)
+        and (
+            target_low in raw_low
+            or target_nfkc in raw_nfkc
+            or (target_key and _is_specific_substring_token(target_key) and target_key in raw_key)
+            or (target_z and _is_specific_substring_token(target_z) and target_z in raw_z)
+            or (norm_nfkc and target_nfkc in norm_nfkc)
+            or (
+                target_key
+                and norm_key
+                and _is_specific_substring_token(target_key)
+                and target_key in norm_key
+            )
+        )
+    )
+
+
 def proposal_row_to_card(row: AgentActionProposal) -> ActionProposalCard:
     """Convert an `AgentActionProposal` ORM row to its API/UI `ActionProposalCard`."""
     preview = dict(row.preview_json or {})
     return ActionProposalCard(
         id=row.id,
         thread_id=row.thread_id,
-        action_type=row.action_type,  # type: ignore[arg-type]
-        status=row.status,  # type: ignore[arg-type]
+        action_type=row.action_type,
+        status=row.status,
         title=str(preview.get("title") or row.action_type),
         summary=str(preview.get("summary") or ""),
         payload=dict(row.payload_json or {}),
@@ -384,6 +613,10 @@ class CopilotActionService:
         self._privacy = privacy_gate or PrivacyGate()
         self._sts = SafeToSpendCalculator(fx_service=self._fx)
         self._ledger = LedgerService(fx_service=self._fx)
+        self._reconciler = GuiltFreeReconciler(fx_service=self._fx)
+        self._entity_resolver = MerchantEntityResolver(
+            db=self._db, gateway=self._gateway, settings=self._settings
+        )
         self._tools = DeterministicFinancialTools(db=self._db, fx_service=self._fx)
         self._categorizer: Any | None = None
 
@@ -434,6 +667,22 @@ class CopilotActionService:
             )
         if intent.action_type == "update_budget_profile":
             return await self._prepare_update_budget_profile(
+                user_id=user_id,
+                thread_id=thread_id,
+                intent=intent,
+                as_of_date=as_of_date,
+                locale=locale,
+            )
+        if intent.action_type == "teach_merchant_rule":
+            return await self._prepare_teach_merchant_rule(
+                user_id=user_id,
+                thread_id=thread_id,
+                intent=intent,
+                as_of_date=as_of_date,
+                locale=locale,
+            )
+        if intent.action_type == "reconcile_account_balance":
+            return await self._prepare_reconcile_account_balance(
                 user_id=user_id,
                 thread_id=thread_id,
                 intent=intent,
@@ -500,7 +749,8 @@ class CopilotActionService:
             return ActionPreparationOutcome(
                 needs_clarification=True,
                 clarifying_question=(
-                    "Khoản giao dịch này số tiền là bao nhiêu (Yên hay VND) để mình tạo thẻ xác nhận nhé?"
+                    "Khoản giao dịch này số tiền là bao nhiêu (Yên hay VND) để mình tạo thẻ xác "
+                    "nhận nhé?"
                     if locale == "vi"
                     else "What is the exact amount (JPY or VND) for this transaction?"
                 ),
@@ -552,7 +802,11 @@ class CopilotActionService:
             if cat_slug not in cats:
                 cat_slug = "other_expense" if tx_type == "expense" else "other_income"
 
-            accounts = list((await ro.execute(select(Account).order_by(Account.created_at.asc()))).scalars().all())
+            accounts = list(
+                (await ro.execute(select(Account).order_by(Account.created_at.asc())))
+                .scalars()
+                .all()
+            )
             matched_acct = self._ledger.match_account_from_accounts(
                 accounts,
                 account_hint=intent.account_name,
@@ -621,12 +875,17 @@ class CopilotActionService:
             "account_id": str(matched_acct.id) if matched_acct else None,
             "account_name": matched_acct.name if matched_acct else None,
             "note": clean_note,
+            "source_channel": intent.source_channel,
             "as_of_date": as_of_date.isoformat(),
         }
         title = (
             f"Ghi giao dịch · {clean_merchant}"
             if locale == "vi"
-            else (f"取引を記録 · {clean_merchant}" if locale == "ja" else f"Log transaction · {clean_merchant}")
+            else (
+                f"取引を記録 · {clean_merchant}"
+                if locale == "ja"
+                else f"Log transaction · {clean_merchant}"
+            )
         )
         summary = (
             f"{clean_merchant} · {amount_orig} {currency} ({cat_slug})"
@@ -688,9 +947,13 @@ class CopilotActionService:
             return ActionPreparationOutcome(
                 needs_clarification=True,
                 clarifying_question=(
-                    "Bạn muốn sửa thông tin nào của giao dịch (danh mục, loại giao dịch, tên cửa hàng, hay số tiền)?"
+                    "Bạn muốn sửa thông tin nào của giao dịch (danh mục, loại giao dịch, tên cửa "
+                    "hàng, hay số tiền)?"
                     if locale == "vi"
-                    else "What would you like to update on this transaction (category, type, merchant, or amount)?"
+                    else (
+                        "What would you like to update on this transaction (category, type, "
+                        "merchant, or amount)?"
+                    )
                 ),
             )
 
@@ -761,7 +1024,10 @@ class CopilotActionService:
                     "Mình tìm thấy nhiều giao dịch khớp. Bạn muốn sửa giao dịch nào?\n"
                     + "\n".join(lines)
                     if locale == "vi"
-                    else "I found multiple matching transactions. Which one would you like to update?\n"
+                    else (
+                        "I found multiple matching transactions. Which one would you like to "
+                        "update?\n"
+                    )
                     + "\n".join(lines)
                 )
                 return ActionPreparationOutcome(
@@ -776,7 +1042,10 @@ class CopilotActionService:
                         "Mình chưa tìm thấy giao dịch nào khớp với mô tả của bạn. "
                         "Bạn cho mình thêm tên cửa hàng hoặc ngày/số tiền nhé."
                         if locale == "vi"
-                        else "I couldn't find a matching transaction. Could you share the merchant name, date, or amount?"
+                        else (
+                            "I couldn't find a matching transaction. Could you share the merchant "
+                            "name, date, or amount?"
+                        )
                     ),
                 )
 
@@ -792,9 +1061,7 @@ class CopilotActionService:
                 if cand_slug in cats:
                     new_cat_slug = cand_slug
 
-            new_tx_type = (
-                intent.new_tx_type if intent.new_tx_type in _ALLOWED_TX_TYPES else None
-            )
+            new_tx_type = intent.new_tx_type if intent.new_tx_type in _ALLOWED_TX_TYPES else None
             new_merch = (
                 self._privacy.process_text(
                     intent.new_merchant_normalized, context_label="copilot_update_merchant"
@@ -901,6 +1168,358 @@ class CopilotActionService:
     # Tool 3: upsert_fixed_obligation
     # -----------------------------------------------------------------------
 
+    # -----------------------------------------------------------------------
+    # Tool 5: teach_merchant_rule (Personal Entity Knowledge & Negative Exclusion)
+    # -----------------------------------------------------------------------
+
+    async def _prepare_teach_merchant_rule(
+        self,
+        *,
+        user_id: uuid.UUID,
+        thread_id: uuid.UUID,
+        intent: ActionIntentPayload,
+        as_of_date: date,
+        locale: Literal["vi", "en", "ja"],
+    ) -> ActionPreparationOutcome:
+        raw_target = (
+            intent.merchant_raw or intent.merchant_pattern or intent.merchant or ""
+        ).strip()
+        if not raw_target:
+            return ActionPreparationOutcome(
+                needs_clarification=True,
+                clarifying_question=(
+                    "Bạn muốn mình ghi nhớ quy tắc cho tên sao kê / cửa hàng cụ thể nào?"
+                    if locale == "vi"
+                    else (
+                        "Which exact merchant or statement descriptor should I remember this rule "
+                        "for?"
+                    )
+                ),
+            )
+
+        clean_target = self._privacy.process_text(
+            raw_target, context_label="copilot_teach_merchant"
+        ).sanitized_body_text.strip()[:255]
+        clean_brand = (
+            self._privacy.process_text(
+                intent.canonical_brand, context_label="copilot_teach_brand"
+            ).sanitized_body_text.strip()[:120]
+            if intent.canonical_brand and intent.canonical_brand.strip()
+            else None
+        )
+        clean_label = (
+            self._privacy.process_text(
+                intent.display_label, context_label="copilot_teach_label"
+            ).sanitized_body_text.strip()[:160]
+            if intent.display_label and intent.display_label.strip()
+            else None
+        )
+        clean_excl = (
+            self._privacy.process_text(
+                intent.exclude_from_brand, context_label="copilot_teach_exclude"
+            ).sanitized_body_text.strip()[:120]
+            if intent.exclude_from_brand and intent.exclude_from_brand.strip()
+            else None
+        )
+        clean_note = (
+            self._privacy.process_text(
+                intent.semantic_note, context_label="copilot_teach_note"
+            ).sanitized_body_text.strip()[:300]
+            if intent.semantic_note and intent.semantic_note.strip()
+            else None
+        )
+        if not clean_label and clean_note and len(clean_note) <= 60 and not clean_excl:
+            clean_label = clean_note
+        clean_aliases = [
+            self._privacy.process_text(
+                str(a), context_label="copilot_teach_alias"
+            ).sanitized_body_text.strip()[:120]
+            for a in (intent.aliases or [])
+            if str(a).strip()
+        ]
+        if clean_label and clean_label not in clean_aliases:
+            clean_aliases.append(clean_label)
+        if clean_brand and clean_brand not in clean_aliases:
+            clean_aliases.append(clean_brand)
+        if clean_note and len(clean_note) <= 80 and clean_note not in clean_aliases:
+            clean_aliases.append(clean_note)
+
+        async with self._db.readonly_tenant_session(user_id) as ro:
+            user_row = (await ro.execute(select(User).where(User.id == user_id))).scalar_one()
+            base_ccy = user_row.base_currency.upper()
+            cats = {c.slug: c for c in (await ro.execute(select(Category))).scalars().all()}
+            cat_slug = (
+                intent.category_slug.strip().lower()
+                if intent.category_slug and intent.category_slug.strip().lower() in cats
+                else None
+            )
+            tx_type = intent.tx_type if intent.tx_type in _ALLOWED_TX_TYPES else None
+            before_sts = await self._sts.calculate(ro, user_id=user_id, as_of_date=as_of_date)
+
+            # Count matching historical transactions across all 4 normalized axes (raw, normalized,
+            # canonical_brand, Zengin)
+            all_txs = list(
+                (
+                    await ro.execute(
+                        select(Transaction).where(Transaction.status != "merged_duplicate")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            is_exclusion_flag = bool(clean_excl)
+            matched_txs = [
+                tx
+                for tx in all_txs
+                if _tx_matches_teach_target(
+                    tx,
+                    clean_target=clean_target,
+                    clean_brand=clean_brand,
+                    is_exclusion=is_exclusion_flag,
+                )
+            ]
+            # Freeze exact matched raw descriptors for 0% Preview-vs-Confirm drift!
+            unique_raws = list(dict.fromkeys(tx.merchant_raw_sanitized for tx in matched_txs))
+            if len(unique_raws) == 1 and unique_raws[0] != clean_target:
+                if clean_target not in clean_aliases:
+                    clean_aliases.append(clean_target)
+                if not clean_brand and not is_exclusion_flag:
+                    lex_c = lookup_canonical_brand(clean_target)
+                    if lex_c:
+                        clean_brand = lex_c.canonical_brand
+                clean_target = unique_raws[0]
+            matched_count = len(matched_txs)
+            matched_total_base = quantize_money(
+                sum((Decimal(tx.amount_base) for tx in matched_txs), Decimal("0.0000"))
+            )
+
+        is_exclusion = bool(clean_excl)
+        apply_existing = bool(intent.apply_to_existing)
+        if is_exclusion:
+            title = (
+                f"Tách khỏi nhóm {clean_excl} · {clean_target}"
+                if locale == "vi"
+                else (
+                    f"{clean_excl}から除外 · {clean_target}"
+                    if locale == "ja"
+                    else f"Exclude from {clean_excl} · {clean_target}"
+                )
+            )
+            summary = (
+                f"Lưu quy tắc loại trừ: {clean_target} không thuộc nhóm {clean_excl}"
+                + (f" ({matched_count} giao dịch)" if matched_count else "")
+                if locale == "vi"
+                else f"Save exclusion rule: {clean_target} != {clean_excl} ({matched_count} tx)"
+            )
+        else:
+            target_desc = clean_label or clean_brand or cat_slug or "quy tắc mới"
+            title = (
+                f"Ghi nhớ thực thể · {clean_target} → {target_desc}"
+                if locale == "vi"
+                else (
+                    f"ルールを記憶 · {clean_target} → {target_desc}"
+                    if locale == "ja"
+                    else f"Remember rule · {clean_target} → {target_desc}"
+                )
+            )
+            parts = [f"{clean_target} → {target_desc}"]
+            if cat_slug:
+                parts.append(f"danh mục {cat_slug}" if locale == "vi" else f"category {cat_slug}")
+            if apply_existing and matched_count > 0:
+                parts.append(
+                    f"cập nhật {matched_count} giao dịch cũ"
+                    if locale == "vi"
+                    else f"update {matched_count} existing tx"
+                )
+            summary = " · ".join(parts)
+
+        payload: dict[str, Any] = {
+            "merchant_raw": clean_target,
+            "matched_raw_merchants": unique_raws[:20],
+            "canonical_brand": clean_brand,
+            "display_label": clean_label,
+            "aliases": clean_aliases,
+            "exclude_from_brand": clean_excl,
+            "semantic_note": clean_note,
+            "category_slug": cat_slug,
+            "tx_type": tx_type,
+            "apply_to_existing": apply_existing,
+            "as_of_date": as_of_date.isoformat(),
+        }
+        preview: dict[str, Any] = {
+            "title": title,
+            "summary": summary,
+            "base_currency": base_ccy,
+            "merchant_raw": clean_target,
+            "matched_raw_merchants": unique_raws[:20],
+            "canonical_brand": clean_brand,
+            "display_label": clean_label,
+            "aliases": clean_aliases,
+            "exclude_from_brand": clean_excl,
+            "category_slug": cat_slug,
+            "tx_type": tx_type,
+            "apply_to_existing": apply_existing,
+            "matched_existing_count": matched_count,
+            "matched_existing_total_base": str(matched_total_base),
+            "safe_to_spend_before_total": str(before_sts.safe_to_spend_total),
+            "safe_to_spend_after_total": str(before_sts.safe_to_spend_total),
+            "safe_to_spend_before_daily": str(before_sts.safe_to_spend_daily),
+            "safe_to_spend_after_daily": str(before_sts.safe_to_spend_daily),
+            "safe_to_spend_delta_total": "0.0000",
+            "days_remaining": before_sts.days_remaining,
+        }
+        card = await self._persist_pending_proposal(
+            user_id=user_id,
+            thread_id=thread_id,
+            action_type="teach_merchant_rule",
+            payload=payload,
+            preview=preview,
+        )
+        return ActionPreparationOutcome(proposal=card)
+
+    # -----------------------------------------------------------------------
+    # Tool 6: reconcile_account_balance (Strict HITL Balance Adjustment)
+    # -----------------------------------------------------------------------
+
+    async def _prepare_reconcile_account_balance(
+        self,
+        *,
+        user_id: uuid.UUID,
+        thread_id: uuid.UUID,
+        intent: ActionIntentPayload,
+        as_of_date: date,
+        locale: Literal["vi", "en", "ja"],
+    ) -> ActionPreparationOutcome:
+        if intent.actual_balance is None:
+            return ActionPreparationOutcome(
+                needs_clarification=True,
+                clarifying_question=(
+                    "Số dư thực tế hiện tại của tài khoản là bao nhiêu để mình tạo thẻ đối chiếu "
+                    "nhé?"
+                    if locale == "vi"
+                    else (
+                        "What is the exact current balance of that account so I can prepare the "
+                        "reconciliation card?"
+                    )
+                ),
+            )
+
+        async with self._db.readonly_tenant_session(user_id) as ro:
+            user_row = (await ro.execute(select(User).where(User.id == user_id))).scalar_one()
+            base_ccy = user_row.base_currency.upper()
+            accounts = list(
+                (await ro.execute(select(Account).order_by(Account.created_at.asc())))
+                .scalars()
+                .all()
+            )
+            target_acct: Account | None = None
+            if intent.account_id:
+                try:
+                    aid = uuid.UUID(str(intent.account_id))
+                    target_acct = next((a for a in accounts if a.id == aid), None)
+                except ValueError:
+                    target_acct = None
+            if target_acct is None and intent.account_name:
+                target_acct = self._ledger.match_account_from_accounts(
+                    accounts,
+                    account_hint=intent.account_name,
+                    currency=_normalize_currency_code(intent.currency, base_ccy),
+                )
+            if target_acct is None:
+                names = ", ".join(a.name for a in accounts[:6])
+                return ActionPreparationOutcome(
+                    needs_clarification=True,
+                    clarifying_question=(
+                        f"Bạn muốn đối chiếu số dư cho tài khoản nào ({names})?"
+                        if locale == "vi"
+                        else f"Which account would you like to reconcile ({names})?"
+                    ),
+                )
+
+            actual_bal = quantize_money(intent.actual_balance)
+            prev_bal = quantize_money(Decimal(target_acct.current_balance))
+            drift_orig = quantize_money(actual_bal - prev_bal)
+            drift_base, _ = await self._fx.convert_amount(
+                ro,
+                amount=drift_orig,
+                from_currency=target_acct.currency,
+                to_currency=base_ccy,
+                as_of_date=as_of_date,
+            )
+            before_sts = await self._sts.calculate(ro, user_id=user_id, as_of_date=as_of_date)
+
+        sts_delta = (
+            drift_base
+            if before_sts.budget_mode != "paycheck_cycle"
+            and target_acct.account_type in LIQUID_ACCOUNT_TYPES
+            and getattr(target_acct, "usage_mode", "daily") != "savings_investment"
+            else Decimal("0.0000")
+        )
+        after_total = quantize_money(before_sts.safe_to_spend_total + sts_delta)
+        after_daily = _daily_from_total(after_total, before_sts.days_remaining)
+        clean_note = (
+            self._privacy.process_text(
+                intent.note, context_label="copilot_reconcile_note"
+            ).sanitized_body_text.strip()[:300]
+            if intent.note
+            else None
+        )
+
+        title = (
+            f"Đối chiếu số dư · {target_acct.name}"
+            if locale == "vi"
+            else (
+                f"残高照合 · {target_acct.name}"
+                if locale == "ja"
+                else f"Reconcile balance · {target_acct.name}"
+            )
+        )
+        summary = (
+            f"{target_acct.name}: {prev_bal} → {actual_bal} {target_acct.currency.upper()} "
+            f"(chênh lệch {drift_orig:+})"
+            if locale == "vi"
+            else (
+                f"{target_acct.name}: {prev_bal} → {actual_bal} {target_acct.currency.upper()} "
+                f"(drift {drift_orig:+})"
+            )
+        )
+        payload: dict[str, Any] = {
+            "account_id": str(target_acct.id),
+            "account_name": target_acct.name,
+            "currency": target_acct.currency.upper(),
+            "previous_balance": str(prev_bal),
+            "actual_balance": str(actual_bal),
+            "drift_original": str(drift_orig),
+            "drift_base": str(drift_base),
+            "note": clean_note,
+            "as_of_date": as_of_date.isoformat(),
+        }
+        preview: dict[str, Any] = {
+            "title": title,
+            "summary": summary,
+            "base_currency": base_ccy,
+            "account_name": target_acct.name,
+            "currency": target_acct.currency.upper(),
+            "previous_balance": str(prev_bal),
+            "actual_balance": str(actual_bal),
+            "drift_original": str(drift_orig),
+            "drift_base": str(drift_base),
+            "safe_to_spend_before_total": str(before_sts.safe_to_spend_total),
+            "safe_to_spend_after_total": str(after_total),
+            "safe_to_spend_before_daily": str(before_sts.safe_to_spend_daily),
+            "safe_to_spend_after_daily": str(after_daily),
+            "safe_to_spend_delta_total": str(quantize_money(sts_delta)),
+            "days_remaining": before_sts.days_remaining,
+        }
+        card = await self._persist_pending_proposal(
+            user_id=user_id,
+            thread_id=thread_id,
+            action_type="reconcile_account_balance",
+            payload=payload,
+            preview=preview,
+        )
+        return ActionPreparationOutcome(proposal=card)
+
     async def _prepare_upsert_fixed_obligation(
         self,
         *,
@@ -915,7 +1534,8 @@ class CopilotActionService:
             return ActionPreparationOutcome(
                 needs_clarification=True,
                 clarifying_question=(
-                    "Bạn cho mình biết tên khoản cố định (ví dụ Tiền nhà, Internet) và số tiền mỗi kỳ nhé?"
+                    "Bạn cho mình biết tên khoản cố định (ví dụ Tiền nhà, Internet) và số tiền mỗi "
+                    "kỳ nhé?"
                     if locale == "vi"
                     else "Please share the name and amount for the recurring fixed bill."
                 ),
@@ -1011,9 +1631,17 @@ class CopilotActionService:
             "as_of_date": as_of_date.isoformat(),
         }
         title = (
-            (f"Cập nhật chi cố định · {clean_name}" if operation == "update" else f"Thêm chi cố định · {clean_name}")
+            (
+                f"Cập nhật chi cố định · {clean_name}"
+                if operation == "update"
+                else f"Thêm chi cố định · {clean_name}"
+            )
             if locale == "vi"
-            else (f"Update fixed bill · {clean_name}" if operation == "update" else f"Add fixed bill · {clean_name}")
+            else (
+                f"Update fixed bill · {clean_name}"
+                if operation == "update"
+                else f"Add fixed bill · {clean_name}"
+            )
         )
         preview = {
             "title": title,
@@ -1066,9 +1694,13 @@ class CopilotActionService:
             return ActionPreparationOutcome(
                 needs_clarification=True,
                 clarifying_question=(
-                    "Bạn muốn cập nhật thu nhập hàng tháng, ngày nhận lương (1–28), hay mục tiêu tiết kiệm bao nhiêu?"
+                    "Bạn muốn cập nhật thu nhập hàng tháng, ngày nhận lương (1–28), hay mục tiêu "
+                    "tiết kiệm bao nhiêu?"
                     if locale == "vi"
-                    else "Would you like to update your monthly income, payday (1–28), or monthly savings target?"
+                    else (
+                        "Would you like to update your monthly income, payday (1–28), or monthly "
+                        "savings target?"
+                    )
                 ),
             )
 
@@ -1144,6 +1776,262 @@ class CopilotActionService:
         return ActionPreparationOutcome(proposal=card)
 
     # -----------------------------------------------------------------------
+    # Tool 5: import_statement (1-3 CSV/PDF files, Propose-then-Confirm)
+    # -----------------------------------------------------------------------
+
+    async def prepare_statement_import_proposal(
+        self,
+        *,
+        user_id: uuid.UUID,
+        thread_id: uuid.UUID,
+        items: list[ExtractedTransactionItem],
+        filenames: list[str],
+        skipped_points_count: int = 0,
+        extraction_tier: Literal["template", "llm"] = "template",
+        reconciliation: dict[str, Any] | None = None,
+        privacy_mode: str = "local_scrubbed_only",
+        page_provenance: list[dict[str, Any]] | None = None,
+        extraction_cost_usd: Decimal = Decimal("0.000000"),
+        extraction_latency_ms: dict[str, int] | None = None,
+        as_of_date: date | None = None,
+        locale: Literal["vi", "en", "ja"] = "vi",
+        on_progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    ) -> ActionProposalCard:
+        """Deterministically classify, filter, stage in RLS `ingest_jobs`, and propose import."""
+        t_stage_start = time.perf_counter()
+        sanitized_items: list[ExtractedTransactionItem] = []
+        for raw_item in items:
+            clean_merch = self._privacy.process_text(
+                raw_item.merchant, context_label="chat_statement_merchant"
+            ).sanitized_body_text.strip()[:255]
+            clean_norm = (
+                self._privacy.process_text(
+                    raw_item.merchant_normalized, context_label="chat_statement_merchant"
+                ).sanitized_body_text.strip()[:255]
+                if raw_item.merchant_normalized
+                else clean_merch
+            )
+            clean_note = (
+                self._privacy.process_text(
+                    raw_item.note, context_label="chat_statement_note"
+                ).sanitized_body_text.strip()[:255]
+                if raw_item.note
+                else None
+            )
+            sanitized_items.append(
+                raw_item.model_copy(
+                    update={
+                        "merchant": clean_merch or "Unknown Merchant",
+                        "merchant_normalized": clean_norm or clean_merch or "Unknown Merchant",
+                        "note": clean_note,
+                    }
+                )
+            )
+
+        clean_filenames = [
+            self._privacy.process_text(
+                fn, context_label="chat_statement_filename"
+            ).sanitized_body_text.strip()[:120]
+            or "statement.csv"
+            for fn in filenames
+        ]
+
+        async with self._db.readonly_tenant_session(user_id) as ro:
+            pipeline = SemanticResolutionPipeline(
+                gateway=self._gateway,
+                fx_service=self._fx,
+                settings=self._settings,
+            )
+            stage_res = await pipeline.resolve_and_stage(
+                ro,
+                user_id=user_id,
+                items=sanitized_items,
+                filenames=clean_filenames,
+                skipped_points_count=skipped_points_count,
+                as_of_date=as_of_date,
+                on_progress=on_progress,
+            )
+
+        if on_progress is not None:
+            await on_progress(
+                {
+                    "event": "progress",
+                    "stage": "staging",
+                    "percent": 95,
+                    "message": (
+                        "Đang chuẩn bị thẻ xác nhận..."
+                        if locale == "vi"
+                        else (
+                            "確認カードを作成中..."
+                            if locale == "ja"
+                            else "Preparing confirmation summary..."
+                        )
+                    ),
+                    "meta": {"rows_staged": len(stage_res.staged_rows)},
+                }
+            )
+
+        base_ccy = stage_res.base_currency
+        today = stage_res.today
+        true_expense_count = stage_res.true_expense_count
+        true_expense_total_base = stage_res.true_expense_total_base
+        income_count = stage_res.income_count
+        income_total_base = stage_res.income_total_base
+        filtered_non_expense_count = stage_res.filtered_non_expense_count
+        filtered_transfers_count = stage_res.filtered_transfers_count
+        filtered_micro_or_p2p_count = stage_res.filtered_micro_or_p2p_count
+        already_in_ledger_count = stage_res.already_in_ledger_count
+        ambiguous_role_merchants = stage_res.ambiguous_role_merchants
+        ambiguous_merchants = stage_res.ambiguous_merchants
+        sts_delta = stage_res.safe_to_spend_delta_total
+        after_total = stage_res.safe_to_spend_after_total
+        after_daily = stage_res.safe_to_spend_after_daily
+
+        now_utc = datetime.now(UTC)
+        staging_expires = now_utc + timedelta(hours=STATEMENT_STAGING_TTL_HOURS)
+        proposal_expires = now_utc + timedelta(minutes=PROPOSAL_TTL_MINUTES)
+
+        title = (
+            f"Nạp sao kê · {len(clean_filenames)} tệp"
+            if locale == "vi"
+            else (
+                f"明細インポート · {len(clean_filenames)}件"
+                if locale == "ja"
+                else (
+                    f"Import statement · {len(clean_filenames)} "
+                    f"file{'s' if len(clean_filenames) != 1 else ''}"
+                )
+            )
+        )
+        summary = (
+            f"{true_expense_count} chi tiêu thật ({true_expense_total_base} {base_ccy}) · "
+            f"Đã lọc {filtered_non_expense_count} dòng không phải chi tiêu"
+            if locale == "vi"
+            else f"{true_expense_count} real expenses ({true_expense_total_base} {base_ccy}) · "
+            f"{filtered_non_expense_count} non-expense rows filtered"
+        )
+
+        staging_ms = int((time.perf_counter() - t_stage_start) * 1000)
+        latency_breakdown = dict(extraction_latency_ms or {})
+        latency_breakdown["staging_and_resolution_ms"] = staging_ms
+        total_latency_ms = int(latency_breakdown.get("total_ms", 0)) + staging_ms
+        latency_breakdown["end_to_end_ms"] = total_latency_ms
+        total_cost_usd = (extraction_cost_usd + stage_res.llm_cost_usd).quantize(
+            Decimal("0.000001")
+        )
+
+        async with self._db.tenant_session(user_id) as session:
+            staging_job = IngestJob(
+                id=uuid.uuid4(),
+                user_id=user_id,
+                channel="csv_pdf",
+                job_type=CHAT_STATEMENT_STAGING_JOB_TYPE,
+                status="queued",
+                attempts=1,
+                extraction_tier=extraction_tier,
+                latency_ms=total_latency_ms,
+                estimated_cost_usd=total_cost_usd,
+                payload_json={
+                    "staging_version": 2,
+                    "resolved_staged_transactions": [
+                        r.model_dump(mode="json") for r in stage_res.staged_rows
+                    ],
+                    "filenames": clean_filenames,
+                    "skipped_points_count": int(skipped_points_count),
+                    "resolution_mode": stage_res.resolution_mode,
+                    "expires_at": staging_expires.isoformat(),
+                    "purged": False,
+                },
+                result_json={
+                    "staged_count": len(stage_res.staged_rows),
+                    "true_expense_count": true_expense_count,
+                    "filtered_non_expense_count": filtered_non_expense_count,
+                    "already_in_ledger_count": already_in_ledger_count,
+                },
+                created_at=now_utc,
+            )
+            session.add(staging_job)
+            await session.flush()
+
+            payload: dict[str, Any] = {
+                "staging_job_id": str(staging_job.id),
+                "filenames": clean_filenames,
+                "total_staged_count": len(stage_res.staged_rows),
+                "extraction_tier": extraction_tier,
+                "privacy_mode": privacy_mode,
+                "resolution_mode": stage_res.resolution_mode,
+                "reconciliation_gate": (reconciliation or {}).get("gate", "green"),
+                "as_of_date": today.isoformat(),
+            }
+            preview: dict[str, Any] = {
+                "title": title,
+                "summary": summary,
+                "base_currency": base_ccy,
+                "filenames": clean_filenames,
+                "files_count": len(clean_filenames),
+                "total_staged_count": len(stage_res.staged_rows),
+                "total_rows_parsed": len(stage_res.staged_rows) + int(skipped_points_count),
+                "true_expense_count": true_expense_count,
+                "true_expense_total_base": str(true_expense_total_base),
+                "income_count": income_count,
+                "income_total_base": str(income_total_base),
+                "filtered_non_expense_count": filtered_non_expense_count,
+                "filtered_transfers_count": filtered_transfers_count,
+                "filtered_micro_or_p2p_count": filtered_micro_or_p2p_count,
+                "skipped_points_count": int(skipped_points_count),
+                "already_in_ledger_count": already_in_ledger_count,
+                "ambiguous_role_merchants": ambiguous_role_merchants,
+                "ambiguous_merchants": ambiguous_merchants,
+                "reconciliation": reconciliation,
+                "privacy_mode": privacy_mode,
+                "page_provenance": page_provenance or [],
+                "resolution_mode": stage_res.resolution_mode,
+                "tier0_resolved_count": stage_res.tier0_resolved_count,
+                "llm_resolved_count": stage_res.llm_resolved_count,
+                "audit_telemetry": {
+                    "extraction_tier": extraction_tier,
+                    "privacy_mode": privacy_mode,
+                    "resolution_mode": stage_res.resolution_mode,
+                    "tier0_resolved_count": stage_res.tier0_resolved_count,
+                    "llm_resolved_count": stage_res.llm_resolved_count,
+                    "resolution_llm_calls": stage_res.llm_calls,
+                    "extraction_cost_usd": str(extraction_cost_usd.quantize(Decimal("0.000001"))),
+                    "resolution_cost_usd": str(
+                        stage_res.llm_cost_usd.quantize(Decimal("0.000001"))
+                    ),
+                    "total_cost_usd": str(total_cost_usd),
+                    "latency_breakdown_ms": latency_breakdown,
+                },
+                "safe_to_spend_before_total": str(stage_res.safe_to_spend_before_total),
+                "safe_to_spend_after_total": str(after_total),
+                "safe_to_spend_before_daily": str(stage_res.safe_to_spend_before_daily),
+                "safe_to_spend_after_daily": str(after_daily),
+                "safe_to_spend_delta_total": str(sts_delta),
+                "days_remaining": stage_res.days_remaining,
+            }
+            idem_key = _compute_proposal_idempotency_key(
+                thread_id=thread_id,
+                action_type="import_statement",
+                payload=payload,
+                nonce=uuid.uuid4().hex[:12],
+            )
+            row = AgentActionProposal(
+                id=uuid.uuid4(),
+                user_id=user_id,
+                thread_id=thread_id,
+                action_type="import_statement",
+                payload_json=payload,
+                preview_json=preview,
+                status="pending",
+                idempotency_key=idem_key,
+                expires_at=proposal_expires,
+                created_at=now_utc,
+            )
+            session.add(row)
+            await session.flush()
+            return proposal_row_to_card(row)
+
+    # -----------------------------------------------------------------------
     # Confirm & Cancel (Strict RLS + TTL + Idempotency)
     # -----------------------------------------------------------------------
 
@@ -1152,6 +2040,9 @@ class CopilotActionService:
         *,
         user_id: uuid.UUID,
         proposal_id: uuid.UUID,
+        category_overrides: dict[str, str] | None = None,
+        role_overrides: dict[str, Literal["expense", "transfer", "income", "refund"]] | None = None,
+        excluded_row_refs: list[str] | None = None,
     ) -> ActionConfirmResponse:
         """Execute a pending proposal strictly inside `tenant_session(user_id)`."""
         now_utc = datetime.now(UTC)
@@ -1193,6 +2084,9 @@ class CopilotActionService:
                     session=session,
                     user_id=user_id,
                     proposal=proposal,
+                    category_overrides=category_overrides,
+                    role_overrides=role_overrides,
+                    excluded_row_refs=excluded_row_refs,
                 )
                 proposal.status = "confirmed"
                 proposal.resolved_at = now_utc
@@ -1236,6 +2130,23 @@ class CopilotActionService:
             if proposal.status == "pending":
                 proposal.status = "cancelled"
                 proposal.resolved_at = now_utc
+                if proposal.action_type == "import_statement":
+                    staging_id_raw = (proposal.payload_json or {}).get("staging_job_id")
+                    if staging_id_raw:
+                        try:
+                            staging_uuid = uuid.UUID(str(staging_id_raw))
+                            staging_job = (
+                                await session.execute(
+                                    select(IngestJob).where(
+                                        IngestJob.id == staging_uuid,
+                                        IngestJob.job_type == CHAT_STATEMENT_STAGING_JOB_TYPE,
+                                    )
+                                )
+                            ).scalar_one_or_none()
+                            if staging_job is not None:
+                                await session.delete(staging_job)
+                        except ValueError:
+                            pass
                 await session.flush()
             return proposal_row_to_card(proposal)
 
@@ -1245,6 +2156,9 @@ class CopilotActionService:
         session: Any,
         user_id: uuid.UUID,
         proposal: AgentActionProposal,
+        category_overrides: dict[str, str] | None = None,
+        role_overrides: dict[str, Literal["expense", "transfer", "income", "refund"]] | None = None,
+        excluded_row_refs: list[str] | None = None,
     ) -> dict[str, Any]:
         payload = dict(proposal.payload_json or {})
         action_type = proposal.action_type
@@ -1287,6 +2201,7 @@ class CopilotActionService:
                 as_of_date=tx_date,
             )
 
+            lex_canon = lookup_canonical_brand(merchant, currency=ccy, tx_type=tx_type)
             tx = Transaction(
                 id=uuid.uuid4(),
                 user_id=user_id,
@@ -1299,8 +2214,9 @@ class CopilotActionService:
                 occurred_at=occurred_at,
                 merchant_raw_sanitized=merchant,
                 merchant_normalized=merchant,
+                canonical_brand=lex_canon.canonical_brand if lex_canon else None,
                 category_id=cat_row.id if cat_row else None,
-                source_channel="quick_text",
+                source_channel=str(payload.get("source_channel") or "quick_text"),
                 confidence_score=1.0,
                 status="auto_confirmed",
                 idempotency_key=tx_idem,
@@ -1479,6 +2395,596 @@ class CopilotActionService:
             return {
                 "updated_settings": updates,
                 "base_currency": user_row.base_currency.upper(),
+            }
+
+        if action_type == "import_statement":
+            staging_id_raw = payload.get("staging_job_id")
+            if not staging_id_raw:
+                raise ProposalStateConflictError("Missing staging job reference.")
+            try:
+                staging_uuid = uuid.UUID(str(staging_id_raw))
+            except ValueError as exc:
+                raise ProposalStateConflictError("Invalid staging job reference.") from exc
+
+            staging_job = (
+                await session.execute(
+                    select(IngestJob)
+                    .where(
+                        IngestJob.id == staging_uuid,
+                        IngestJob.job_type == CHAT_STATEMENT_STAGING_JOB_TYPE,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if staging_job is None:
+                raise ProposalStateConflictError("Staged statement job not found or cancelled.")
+
+            job_payload = dict(staging_job.payload_json or {})
+            if job_payload.get("purged"):
+                raise ProposalStateConflictError("Staged statement data was already purged.")
+            if datetime.now(UTC) - staging_job.created_at > timedelta(
+                hours=STATEMENT_STAGING_TTL_HOURS
+            ):
+                staging_job.payload_json = {"purged": True, "reason": "expired"}
+                staging_job.status = "failed"
+                staging_job.error_code = "expired"
+                await session.flush()
+                raise ProposalExpiredError("Staged statement data has expired (24h limit).")
+
+            cats = {c.slug: c for c in (await session.execute(select(Category))).scalars().all()}
+
+            # Phase 2 Zero-Drift Deterministic Commit from frozen `resolved_staged_transactions`
+            if "resolved_staged_transactions" in job_payload:
+                frozen_rows = [
+                    ResolvedStagedTransaction.model_validate(r)
+                    for r in (job_payload.get("resolved_staged_transactions") or [])
+                ]
+                final_rows, overrides_applied_count, excluded_count, rules_to_learn = (
+                    apply_role_and_category_overrides_to_staged(
+                        staged_rows=frozen_rows,
+                        category_overrides=category_overrides,
+                        role_overrides=role_overrides,
+                        excluded_row_refs=excluded_row_refs,
+                        cat_by_slug=cats,
+                    )
+                )
+
+                # Promote both role_overrides AND category_overrides into `user_rules` +
+                # `category_memory`
+                rules_learned_count = 0
+                memory_entries: list[tuple[str, uuid.UUID]] = []
+                if rules_to_learn:
+                    existing_rules = list(
+                        (await session.execute(select(UserRule).where(UserRule.user_id == user_id)))
+                        .scalars()
+                        .all()
+                    )
+                    for disp, cat_row, target_tt in rules_to_learn:
+                        m_key = normalize_merchant_key(disp).lower()
+                        existing_rule = next(
+                            (
+                                r
+                                for r in existing_rules
+                                if normalize_merchant_key(
+                                    str(
+                                        (r.match_condition_json or {}).get("merchant_contains")
+                                        or ""
+                                    )
+                                ).lower()
+                                == m_key
+                            ),
+                            None,
+                        )
+                        if existing_rule is not None:
+                            existing_rule.target_category_id = cat_row.id
+                            if target_tt:
+                                existing_rule.target_tx_type = target_tt
+                        else:
+                            session.add(
+                                UserRule(
+                                    id=uuid.uuid4(),
+                                    user_id=user_id,
+                                    match_condition_json={"merchant_contains": disp[:255]},
+                                    target_category_id=cat_row.id,
+                                    target_tx_type=target_tt,
+                                    priority=50,
+                                )
+                            )
+                        rules_learned_count += 1
+                        memory_entries.append((disp[:255], cat_row.id))
+
+                    if memory_entries:
+                        await self._get_categorizer().seed_category_memory_batch(
+                            session,
+                            user_id=user_id,
+                            entries=memory_entries,
+                        )
+                    await session.flush()
+
+                # Pure Deterministic Ledger Write (0 LLM calls, 0% Preview-vs-Confirm drift!)
+                existing_idems: set[str] = set()
+                all_idem_keys = [r.idempotency_key for r in final_rows]
+                for k_start in range(0, len(all_idem_keys), 500):
+                    chunk_keys = all_idem_keys[k_start : k_start + 500]
+                    existing_idems.update(
+                        (
+                            await session.execute(
+                                select(Transaction.idempotency_key).where(
+                                    Transaction.user_id == user_id,
+                                    Transaction.idempotency_key.in_(chunk_keys),
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                created_count = 0
+                skipped_dup_count = 0
+                committed_true_expense_total = Decimal("0.0000")
+                seen_batch_idems: set[str] = set()
+
+                for r in final_rows:
+                    if (
+                        r.duplicate_of_tx_id is not None
+                        or r.idempotency_key in existing_idems
+                        or r.idempotency_key in seen_batch_idems
+                    ):
+                        skipped_dup_count += 1
+                        continue
+                    seen_batch_idems.add(r.idempotency_key)
+                    cat_obj = cats.get(r.category_slug) or cats.get("other_expense")
+                    acct_uuid = uuid.UUID(r.account_id) if r.account_id else None
+                    tx_status = (
+                        "needs_review"
+                        if (r.needs_role_review or r.needs_category_review)
+                        and r.confidence < self._settings.hitl_confidence_threshold
+                        else "auto_confirmed"
+                    )
+                    tx_meta = dict(r.metadata)
+                    tx_meta["imported_via_chat_proposal"] = str(proposal.id)
+                    tx_meta["fx_source"] = r.fx_source
+                    if r.note:
+                        tx_meta["note"] = r.note
+
+                    session.add(
+                        Transaction(
+                            id=uuid.uuid4(),
+                            user_id=user_id,
+                            account_id=acct_uuid,
+                            tx_type=r.tx_type,
+                            amount_original=r.amount_original,
+                            currency_original=r.currency_original,
+                            fx_rate_to_base=r.fx_rate_to_base,
+                            amount_base=r.amount_base,
+                            occurred_at=r.occurred_at,
+                            merchant_raw_sanitized=r.merchant_raw_sanitized,
+                            merchant_normalized=r.merchant_normalized,
+                            canonical_brand=r.canonical_brand,
+                            category_id=cat_obj.id if cat_obj else None,
+                            source_channel="csv_pdf",
+                            confidence_score=r.confidence,
+                            status=tx_status,
+                            idempotency_key=r.idempotency_key,
+                            metadata_json=tx_meta,
+                        )
+                    )
+                    created_count += 1
+                    if r.tx_type == "expense":
+                        committed_true_expense_total += r.amount_base
+
+                # Best-effort batch upsert of unique merchants into `merchant_entity_memory` (0 LLM
+                # calls)
+                unique_entity_rows: dict[str, ResolvedStagedTransaction] = {}
+                for r in final_rows:
+                    if r.duplicate_of_tx_id is not None:
+                        continue
+                    ek = normalize_entity_key(r.merchant_raw_sanitized)
+                    if ek and ek not in unique_entity_rows:
+                        unique_entity_rows[ek] = r
+                if unique_entity_rows:
+                    try:
+                        ent_list = list(unique_entity_rows.values())
+                        for b_start in range(0, len(ent_list), 64):
+                            batch = ent_list[b_start : b_start + 64]
+                            texts = [
+                                build_entity_embedding_text(
+                                    merchant_raw=er.merchant_raw_sanitized,
+                                    canonical_brand=er.canonical_brand,
+                                    aliases=er.multilingual_aliases,
+                                    category_slug=er.category_slug,
+                                )
+                                for er in batch
+                            ]
+                            emb_res = await self._gateway.embed(texts, dimensions=768)
+                            for er, vec in zip(batch, emb_res.embeddings, strict=True):
+                                cat_obj = cats.get(er.category_slug)
+                                await self._entity_resolver.upsert_entity_memory(
+                                    session,
+                                    user_id=user_id,
+                                    merchant_raw=er.merchant_raw_sanitized,
+                                    canonical_brand=er.canonical_brand,
+                                    aliases=er.multilingual_aliases,
+                                    category_id=cat_obj.id if cat_obj else None,
+                                    category_slug=er.category_slug,
+                                    tx_type_hint=er.tx_type,
+                                    source=(
+                                        "brand_lexicon"
+                                        if er.resolution_tier == "tier0_brand_lexicon"
+                                        else "llm_ingestion"
+                                    ),
+                                    confidence=er.confidence,
+                                    embedding=vec,
+                                )
+                    except Exception as exc:
+                        import logging
+
+                        logging.getLogger(__name__).debug(
+                            "Best-effort entity memory upsert skipped: %s", exc
+                        )
+
+                staging_job.payload_json = {
+                    "purged": True,
+                    "imported_count": created_count,
+                    "proposal_id": str(proposal.id),
+                }
+                staging_job.status = "done"
+                staging_job.completed_at = datetime.now(UTC)
+                await session.flush()
+
+                return {
+                    "staging_job_id": str(staging_job.id),
+                    "imported_transactions_count": created_count,
+                    "skipped_duplicates_count": skipped_dup_count,
+                    "excluded_rows_count": excluded_count,
+                    "category_overrides_applied": overrides_applied_count,
+                    "role_overrides_applied": len(role_overrides or {}),
+                    "rules_learned_count": rules_learned_count,
+                    "memories_learned_count": len(memory_entries),
+                    "committed_true_expense_total_base": str(
+                        quantize_money(committed_true_expense_total)
+                    ),
+                }
+
+            # Legacy fallback for pre-Phase-2 staged jobs without `resolved_staged_transactions`
+            raw_rows = list(job_payload.get("staged_transactions") or [])
+            staged_items = [ExtractedTransactionItem.model_validate(r) for r in raw_rows]
+            # Build normalized override map: merchant_key_lower -> Category
+            valid_overrides: dict[str, Category] = {}
+            display_by_key: dict[str, str] = {}
+            for raw_k, raw_slug in (category_overrides or {}).items():
+                k_norm = normalize_merchant_key(str(raw_k)).lower()
+                s_norm = str(raw_slug or "").strip().lower()
+                if k_norm and s_norm in cats:
+                    valid_overrides[k_norm] = cats[s_norm]
+                    display_by_key[k_norm] = normalize_merchant_key(str(raw_k))
+
+            # Prefer original display names from preview.ambiguous_merchants when available
+            for amb in (proposal.preview_json or {}).get("ambiguous_merchants") or []:
+                if isinstance(amb, dict):
+                    ak = normalize_merchant_key(str(amb.get("merchant_key") or "")).lower()
+                    ad = str(amb.get("merchant_display") or "").strip()
+                    if ak in display_by_key and ad:
+                        display_by_key[ak] = ad
+
+            overrides_applied_count = 0
+            for item in staged_items:
+                item_key = normalize_merchant_key(item.merchant_normalized or item.merchant).lower()
+                matched_cat = valid_overrides.get(item_key)
+                if matched_cat is None:
+                    # Also check raw merchant key
+                    matched_cat = valid_overrides.get(normalize_merchant_key(item.merchant).lower())
+                if matched_cat is not None:
+                    item.category_hint = matched_cat.slug
+                    item.category_hint_source = "user_override"
+                    meta = dict(item.metadata or {})
+                    meta["clarification_locked"] = True
+                    item.metadata = meta
+                    if matched_cat.slug in (
+                        "internal_transfer",
+                        "card_repayment",
+                        "ewallet_topup",
+                        "investment_savings",
+                    ):
+                        item.tx_type = "transfer"
+                    overrides_applied_count += 1
+                    if item_key in display_by_key and item.merchant_normalized:
+                        display_by_key[item_key] = item.merchant_normalized
+
+            # Learn overrides into both `user_rules` and `category_memory` inside the same session
+            rules_learned_count = 0
+            legacy_memory_entries: list[tuple[str, uuid.UUID]] = []
+            if valid_overrides:
+                existing_rules = list(
+                    (await session.execute(select(UserRule).where(UserRule.user_id == user_id)))
+                    .scalars()
+                    .all()
+                )
+                for m_key, cat_row in valid_overrides.items():
+                    disp = display_by_key.get(m_key, m_key)[:255]
+                    existing_rule = next(
+                        (
+                            r
+                            for r in existing_rules
+                            if str((r.match_condition_json or {}).get("merchant_contains") or "")
+                            .strip()
+                            .lower()
+                            == m_key
+                        ),
+                        None,
+                    )
+                    target_tt = "transfer" if cat_row.kind == "transfer" else None
+                    if existing_rule is not None:
+                        existing_rule.target_category_id = cat_row.id
+                        if target_tt:
+                            existing_rule.target_tx_type = target_tt
+                    else:
+                        session.add(
+                            UserRule(
+                                id=uuid.uuid4(),
+                                user_id=user_id,
+                                match_condition_json={"merchant_contains": disp},
+                                target_category_id=cat_row.id,
+                                target_tx_type=target_tt,
+                                priority=50,
+                            )
+                        )
+                    rules_learned_count += 1
+                    legacy_memory_entries.append((disp, cat_row.id))
+
+                if legacy_memory_entries:
+                    await self._get_categorizer().seed_category_memory_batch(
+                        session,
+                        user_id=user_id,
+                        entries=legacy_memory_entries,
+                    )
+                await session.flush()
+
+            from app.ingestion.service import IngestionService
+
+            ingest_svc = IngestionService(
+                db=self._db,
+                gateway=self._gateway,
+                fx_service=self._fx,
+                settings=self._settings,
+            )
+            t0 = time.perf_counter()
+            tier = "llm" if payload.get("extraction_tier") == "llm" else "template"
+            legacy_batch = ExtractedTransactionBatch(
+                items=staged_items,
+                source_channel="csv_pdf",
+                extraction_notes="chat_statement_confirmed_import",
+                is_financial_document=bool(staged_items),
+            )
+            ingest_res = await ingest_svc._persist_batch(
+                user_id=user_id,
+                channel="csv_pdf",
+                batch=legacy_batch,
+                telemetry=ExtractionTelemetry(
+                    extraction_tier=tier,
+                    latency_ms=int((time.perf_counter() - t0) * 1000),
+                    estimated_cost_usd=Decimal("0.000000"),
+                ),
+                extra_metadata={
+                    "imported_via_chat_proposal": str(proposal.id),
+                },
+                existing_session=session,
+            )
+
+            staging_job.payload_json = {
+                "purged": True,
+                "imported_count": ingest_res.transactions_created,
+                "proposal_id": str(proposal.id),
+            }
+            staging_job.status = "done"
+            staging_job.completed_at = datetime.now(UTC)
+            await session.flush()
+
+            return {
+                "staging_job_id": str(staging_job.id),
+                "imported_transactions_count": ingest_res.transactions_created,
+                "skipped_duplicates_count": ingest_res.transactions_skipped_duplicate,
+                "category_overrides_applied": overrides_applied_count,
+                "rules_learned_count": rules_learned_count,
+                "memories_learned_count": len(legacy_memory_entries),
+            }
+
+        if action_type == "teach_merchant_rule":
+            merchant_raw = str(payload["merchant_raw"]).strip()
+            frozen_raws = [
+                str(m).strip()
+                for m in (payload.get("matched_raw_merchants") or [])
+                if str(m).strip()
+            ]
+            canonical_brand = payload.get("canonical_brand")
+            display_label = payload.get("display_label")
+            aliases = list(payload.get("aliases") or [])
+            exclude_from_brand = payload.get("exclude_from_brand")
+            semantic_note = payload.get("semantic_note")
+            teach_cat_slug = payload.get("category_slug")
+            teach_tx_type = payload.get("tx_type")
+            apply_to_existing = bool(payload.get("apply_to_existing", True))
+
+            teach_cat_row: Category | None = None
+            if teach_cat_slug:
+                teach_cat_row = (
+                    await session.execute(
+                        select(Category).where(Category.slug == str(teach_cat_slug))
+                    )
+                ).scalar_one_or_none()
+
+            # Build deduplicated descriptor list (`merchant_raw` + all frozen
+            # `matched_raw_merchants`)
+            descriptors_to_persist: list[str] = []
+            seen_desc_keys: set[str] = set()
+            for cand in [merchant_raw, *frozen_raws]:
+                dk = normalize_entity_key(cand)
+                if dk and dk not in seen_desc_keys:
+                    seen_desc_keys.add(dk)
+                    descriptors_to_persist.append(cand)
+            descriptors_to_persist = descriptors_to_persist[:20]
+
+            # 1. Upsert unified `merchant_entity_memory` (`user_taught`) for every matched
+            # descriptor
+            mem_row = None
+            for desc in descriptors_to_persist:
+                desc_aliases = list(dict.fromkeys([*aliases, merchant_raw, desc]))
+                upserted = await self._entity_resolver.upsert_entity_memory(
+                    session,
+                    user_id=user_id,
+                    merchant_raw=desc,
+                    canonical_brand=canonical_brand,
+                    display_label=display_label,
+                    aliases=desc_aliases,
+                    add_excluded_brands=[exclude_from_brand] if exclude_from_brand else None,
+                    semantic_note=semantic_note,
+                    category_id=teach_cat_row.id if teach_cat_row else None,
+                    category_slug=teach_cat_row.slug if teach_cat_row else None,
+                    tx_type_hint=teach_tx_type,
+                    source="user_taught",
+                    confidence=1.0,
+                )
+                if mem_row is None:
+                    mem_row = upserted
+            assert mem_row is not None
+
+            # 2. Promote into deterministic `user_rules` + `category_memory` for every matched
+            # descriptor
+            rule_id_str: str | None = None
+            if teach_cat_row is not None or teach_tx_type is not None:
+                existing_rules = list(
+                    (await session.execute(select(UserRule).where(UserRule.user_id == user_id)))
+                    .scalars()
+                    .all()
+                )
+                cat_mem_entries: list[tuple[str, uuid.UUID]] = []
+                for desc in descriptors_to_persist:
+                    m_key_low = normalize_merchant_key(desc).lower()
+                    existing_rule = next(
+                        (
+                            r
+                            for r in existing_rules
+                            if normalize_merchant_key(
+                                str((r.match_condition_json or {}).get("merchant_contains") or "")
+                            ).lower()
+                            == m_key_low
+                        ),
+                        None,
+                    )
+                    if existing_rule is not None:
+                        if teach_cat_row is not None:
+                            existing_rule.target_category_id = teach_cat_row.id
+                        if teach_tx_type is not None:
+                            existing_rule.target_tx_type = str(teach_tx_type)
+                        if rule_id_str is None:
+                            rule_id_str = str(existing_rule.id)
+                    else:
+                        new_rule = UserRule(
+                            id=uuid.uuid4(),
+                            user_id=user_id,
+                            match_condition_json={"merchant_contains": desc[:255]},
+                            target_category_id=teach_cat_row.id if teach_cat_row else None,
+                            target_tx_type=str(teach_tx_type) if teach_tx_type else None,
+                            priority=40,
+                        )
+                        session.add(new_rule)
+                        existing_rules.append(new_rule)
+                        await session.flush()
+                        if rule_id_str is None:
+                            rule_id_str = str(new_rule.id)
+                    if teach_cat_row is not None:
+                        cat_mem_entries.append((desc[:255], teach_cat_row.id))
+
+                if cat_mem_entries:
+                    await self._get_categorizer().seed_category_memory_batch(
+                        session,
+                        user_id=user_id,
+                        entries=cat_mem_entries,
+                    )
+
+            # 3. Bulk-update historical transactions matching frozen descriptors OR 4-axis matcher
+            # (0% drift)
+            updated_count = 0
+            if apply_to_existing:
+                all_txs = list(
+                    (
+                        await session.execute(
+                            select(Transaction).where(Transaction.status != "merged_duplicate")
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                frozen_raw_set = set(frozen_raws)
+                excl_low = exclude_from_brand.strip().lower() if exclude_from_brand else None
+                is_excl = bool(excl_low)
+                for tx in all_txs:
+                    if not (
+                        (frozen_raw_set and tx.merchant_raw_sanitized in frozen_raw_set)
+                        or _tx_matches_teach_target(
+                            tx,
+                            clean_target=merchant_raw,
+                            clean_brand=str(canonical_brand) if canonical_brand else None,
+                            is_exclusion=is_excl,
+                        )
+                    ):
+                        continue
+                    changed = False
+                    if teach_cat_row is not None and tx.category_id != teach_cat_row.id:
+                        tx.category_id = teach_cat_row.id
+                        changed = True
+                    if teach_tx_type is not None and tx.tx_type != teach_tx_type:
+                        tx.tx_type = str(teach_tx_type)
+                        changed = True
+                    if canonical_brand is not None and tx.canonical_brand != canonical_brand:
+                        tx.canonical_brand = str(canonical_brand)
+                        changed = True
+                    if excl_low and tx.canonical_brand and tx.canonical_brand.lower() == excl_low:
+                        tx.canonical_brand = None
+                        changed = True
+                    if tx.status in ("pending_review", "needs_review"):
+                        changed = True
+                    if changed:
+                        tx.status = "auto_confirmed"
+                        meta = dict(tx.metadata_json or {})
+                        meta["updated_by_teach_proposal_id"] = str(proposal.id)
+                        tx.metadata_json = meta
+                        updated_count += 1
+
+            await session.flush()
+            return {
+                "entity_memory_id": str(mem_row.id),
+                "merchant_raw": merchant_raw,
+                "matched_raw_merchants": descriptors_to_persist,
+                "canonical_brand": mem_row.canonical_brand,
+                "display_label": mem_row.display_label,
+                "excluded_brands": list(mem_row.excluded_brands_json or []),
+                "category_slug": teach_cat_row.slug if teach_cat_row else None,
+                "tx_type": teach_tx_type,
+                "rule_id": rule_id_str,
+                "updated_transactions_count": updated_count,
+            }
+
+        if action_type == "reconcile_account_balance":
+            acct_uuid = uuid.UUID(str(payload["account_id"]))
+            actual_bal = quantize_money(Decimal(str(payload["actual_balance"])))
+            rec_res = await self._reconciler.reconcile(
+                session,
+                user_id=user_id,
+                account_id=acct_uuid,
+                actual_balance=actual_bal,
+                note=payload.get("note"),
+            )
+            return {
+                "account_id": str(rec_res.account_id),
+                "account_name": rec_res.account_name,
+                "currency": rec_res.currency,
+                "previous_balance": str(rec_res.previous_balance),
+                "actual_balance": str(rec_res.actual_balance),
+                "drift_original": str(rec_res.drift_original),
+                "drift_base": str(rec_res.drift_base),
+                "adjustment_transaction_id": (
+                    str(rec_res.adjustment_tx_id) if rec_res.adjustment_tx_id else None
+                ),
             }
 
         raise ProposalStateConflictError(f"Unsupported action_type: {action_type}")

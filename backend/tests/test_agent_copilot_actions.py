@@ -15,7 +15,8 @@
    - `update_budget_profile` (propose -> confirm -> `settings_json` & Safe-to-Spend match preview)
    - Cancel leaves DB untouched + rejects confirm (409)
    - Expired (>30m TTL) rejects confirm (410) & auto-marks expired on thread load
-7. Voice question transcription endpoint (`/api/v1/agent/transcribe`) with zero raw retention & PII scrub.
+7. Voice question transcription endpoint (`/api/v1/agent/transcribe`) with zero raw retention & PII
+   scrub.
 """
 
 from __future__ import annotations
@@ -65,7 +66,7 @@ async def _auth_headers(api_client: AsyncClient, user_id: uuid.UUID) -> dict[str
     ["agent_threads", "agent_messages", "agent_action_proposals"],
 )
 def test_safe_sql_blocks_all_new_agent_tables(blocked_table: str) -> None:
-    """Safe SQL MUST NOT whitelist `agent_threads`, `agent_messages`, or `agent_action_proposals`."""
+    """Safe SQL MUST NOT whitelist `agent_threads`, `agent_messages`, or action proposals."""
     res = validate_and_rewrite_sql(f"SELECT * FROM {blocked_table} LIMIT 5")  # noqa: S608
     assert res.valid is False
     assert res.violation_code == "table_not_whitelisted"
@@ -77,7 +78,7 @@ async def test_rls_isolation_on_threads_messages_and_proposals(
     db_manager: DatabaseManager,
     two_test_users: tuple[User, User],
 ) -> None:
-    """Tenant B MUST NOT read, chat into, confirm, or cancel Tenant A's thread or action proposal."""
+    """Tenant B MUST NOT read, chat into, confirm, or cancel Tenant A's thread or proposal."""
     user_a, user_b = two_test_users
     headers_a = await _auth_headers(api_client, user_a.id)
     headers_b = await _auth_headers(api_client, user_b.id)
@@ -162,7 +163,7 @@ async def test_multi_turn_followup_and_parallel_two_month_comparison(
     db_manager: DatabaseManager,
     two_test_users: tuple[User, User],
 ) -> None:
-    """Multi-turn follow-up ('tháng này' -> 'còn tháng trước?') + parallel 2-month comparison delta."""
+    """Multi-turn follow-up ('tháng này' -> 'còn tháng trước?') + parallel comparison delta."""
     user_a, _ = two_test_users
     headers = await _auth_headers(api_client, user_a.id)
 
@@ -351,7 +352,8 @@ async def test_asia_tokyo_midnight_boundary_and_trip_account_filtering(
                 status="auto_confirmed",
             )
         )
-        # Tx 2: Trip account expense in April (excluded by default, included when asked about VN trip!)
+        # Tx 2: Trip account expense in April (excluded by default, included when asked about VN
+        # trip!)
         session.add(
             Transaction(
                 user_id=user_a.id,
@@ -441,7 +443,7 @@ async def test_numeric_guardrail_catches_hallucinated_synthesizer_and_falls_back
     mock_provider: MockLLMProvider,
     two_test_users: tuple[User, User],
 ) -> None:
-    """When Tier 1 LLM Synthesizer hallucinates a number, guardrail catches it & falls back safely."""
+    """When LLM Synthesizer hallucinates a number, guardrail catches it & falls back safely."""
     user_a, _ = two_test_users
     async with db_manager.tenant_session(user_a.id) as session:
         session.add(
@@ -495,7 +497,10 @@ async def test_all_four_write_tools_propose_confirm_idempotency_cancel_and_ttl(
     db_manager: DatabaseManager,
     two_test_users: tuple[User, User],
 ) -> None:
-    """Verify all 4 write tools: DB untouched on propose, exact Decimal on confirm, idempotent, cancel, TTL."""
+    """Verify all 4 write tools: DB untouched on propose, exact Decimal on confirm, idempotent,
+    cancel,
+    TTL.
+    """
     user_a, _ = two_test_users
     headers = await _auth_headers(api_client, user_a.id)
 
@@ -694,7 +699,9 @@ async def test_all_four_write_tools_propose_confirm_idempotency_cancel_and_ttl(
     assert Decimal(c4.json()["safe_to_spend"]["safe_to_spend_total"]) == expected_after_sts
     me_after = (await api_client.get("/api/v1/auth/me", headers=headers)).json()
     assert Decimal(str(me_after["settings_json"]["monthly_income"])) == Decimal("300000.0000")
-    assert Decimal(str(me_after["settings_json"]["monthly_savings_target"])) == Decimal("50000.0000")
+    assert Decimal(str(me_after["settings_json"]["monthly_savings_target"])) == Decimal(
+        "50000.0000"
+    )
     assert int(me_after["settings_json"]["cycle_start_day"]) == 25
 
     # ---- CANCEL FLOW ----
@@ -784,7 +791,10 @@ async def test_all_four_write_tools_propose_confirm_idempotency_cancel_and_ttl(
     coach_resp = await api_client.post(
         "/api/v1/agent/chat",
         headers=headers,
-        json={"question": "Làm sao để mình tiết kiệm tốt hơn tháng này?", "as_of_date": "2026-04-21"},
+        json={
+            "question": "Làm sao để mình tiết kiệm tốt hơn tháng này?",
+            "as_of_date": "2026-04-21",
+        },
     )
     assert coach_resp.status_code == 200
     coach_body = coach_resp.json()
@@ -792,7 +802,8 @@ async def test_all_four_write_tools_propose_confirm_idempotency_cancel_and_ttl(
     assert "4 việc" not in coach_body["answer"]
     assert "¥" in coach_body["answer"]
 
-    # Verify DB still only has the 3 previously committed txs (Yoshinoya + 2 Starbucks; neither cancelled nor expired!)
+    # Verify DB still only has the 3 previously committed txs (Yoshinoya + 2 Starbucks; neither
+    # cancelled nor expired!)
     async with db_manager.readonly_tenant_session(user_a.id) as ro:
         final_txs = (await ro.execute(select(Transaction))).scalars().all()
         assert len(final_txs) == 3

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -28,8 +28,18 @@ from app.intelligence.memory import ActiveLearningCategorizer
 from app.intelligence.resolution import EntityResolutionEngine, ResolutionCandidate
 from app.ledger.fx_service import FxQuote, FxService, quantize_money
 from app.ledger.reconciliation import GuiltFreeReconciler, ReconciliationResult
-from app.ledger.safe_to_spend import SafeToSpendCalculator, SafeToSpendResult
-from app.ledger.service import LedgerService, SpendingBreakdownResult, user_today
+from app.ledger.safe_to_spend import (
+    SafeToSpendCalculator,
+    SafeToSpendResult,
+    compute_cycle_bounds,
+)
+from app.ledger.service import (
+    NON_EXPENSE_CATEGORY_SLUGS,
+    LedgerService,
+    SpendingBreakdownResult,
+    local_day_bounds_utc,
+    user_today,
+)
 from app.llm.gateway import LLMGateway, get_llm_gateway
 from app.workers.proactive import (
     ProactiveAlertSummary,
@@ -369,35 +379,75 @@ async def list_transactions(
     end_date: date | None = None,
     account_id: uuid.UUID | None = None,
     category_id: uuid.UUID | None = None,
+    category_slug: str | None = None,
     tx_type: TxType | None = None,
     tx_status: Literal["auto_confirmed", "needs_review", "merged_duplicate"] | None = Query(
         default=None, alias="status"
     ),
     include_merged: bool = False,
+    exclude_non_expense: bool = False,
+    include_trip_accounts: bool = True,
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     user_id: uuid.UUID = Depends(get_current_user_id),  # noqa: B008
     db: DatabaseManager = Depends(get_db_manager),  # noqa: B008
 ) -> list[TransactionResponse]:
     async with db.readonly_tenant_session(user_id) as session:
-        cats = {c.id: c.slug for c in (await session.execute(select(Category))).scalars().all()}
+        user_row = (
+            await session.execute(select(User).where(User.id == user_id))
+        ).scalar_one_or_none()
+        tz_name = user_row.timezone if user_row is not None else "Asia/Tokyo"
+
+        all_cats = list((await session.execute(select(Category))).scalars().all())
+        cats = {c.id: c.slug for c in all_cats}
+        cat_slug_to_id = {c.slug: c.id for c in all_cats}
+
         stmt = select(Transaction)
         if start_date is not None:
-            stmt = stmt.where(
-                Transaction.occurred_at
-                >= datetime.combine(start_date, datetime.min.time(), tzinfo=UTC)
-            )
+            start_dt, _ = local_day_bounds_utc(start_date, start_date, tz_name)
+            stmt = stmt.where(Transaction.occurred_at >= start_dt)
         if end_date is not None:
-            stmt = stmt.where(
-                Transaction.occurred_at
-                <= datetime.combine(end_date, datetime.max.time(), tzinfo=UTC)
-            )
+            _, end_dt = local_day_bounds_utc(end_date, end_date, tz_name)
+            stmt = stmt.where(Transaction.occurred_at <= end_dt)
         if account_id is not None:
             stmt = stmt.where(Transaction.account_id == account_id)
         if category_id is not None:
             stmt = stmt.where(Transaction.category_id == category_id)
+        if category_slug is not None:
+            norm_slug = category_slug.strip().lower()
+            if norm_slug == "other_expense":
+                other_id = cat_slug_to_id.get("other_expense")
+                if other_id is not None:
+                    stmt = stmt.where(
+                        (Transaction.category_id == other_id) | (Transaction.category_id.is_(None))
+                    )
+                else:
+                    stmt = stmt.where(Transaction.category_id.is_(None))
+            elif norm_slug in cat_slug_to_id:
+                stmt = stmt.where(Transaction.category_id == cat_slug_to_id[norm_slug])
+            else:
+                return []
         if tx_type is not None:
             stmt = stmt.where(Transaction.tx_type == tx_type)
+        if exclude_non_expense:
+            stmt = stmt.where(Transaction.tx_type == "expense")
+            non_exp_ids = [
+                cid for slug, cid in cat_slug_to_id.items() if slug in NON_EXPENSE_CATEGORY_SLUGS
+            ]
+            if non_exp_ids:
+                stmt = stmt.where(
+                    Transaction.category_id.is_(None) | Transaction.category_id.notin_(non_exp_ids)
+                )
+        if not include_trip_accounts:
+            trip_ids = [
+                a.id
+                for a in (await session.execute(select(Account))).scalars().all()
+                if getattr(a, "usage_mode", "daily") == "occasional_trip"
+            ]
+            if trip_ids:
+                stmt = stmt.where(
+                    Transaction.account_id.is_(None) | Transaction.account_id.notin_(trip_ids)
+                )
         if tx_status is not None:
             stmt = stmt.where(Transaction.status == tx_status)
         elif not include_merged:
@@ -695,11 +745,14 @@ async def get_safe_to_spend(
 
 @router.get("/ledger/spending-breakdown", response_model=SpendingBreakdownResult)
 async def get_spending_breakdown(
+    period: Literal["current_cycle", "previous_cycle"] | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
+    as_of_date: date | None = None,
     group_by: Literal["category", "merchant", "currency", "day"] = "category",
     currency_mode: Literal["base", "original"] = "base",
     include_trip_accounts: bool = False,
+    exclude_non_expense: bool = True,
     user_id: uuid.UUID = Depends(get_current_user_id),  # noqa: B008
     settings: Settings = Depends(get_settings),  # noqa: B008
     db: DatabaseManager = Depends(get_db_manager),  # noqa: B008
@@ -711,9 +764,28 @@ async def get_spending_breakdown(
         ).scalar_one_or_none()
         if user_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-        today = user_today(user_row.timezone)
-        eff_end = end_date or today
-        eff_start = start_date or date(eff_end.year, eff_end.month, 1)
+        today = as_of_date or user_today(user_row.timezone)
+        s_json = dict(user_row.settings_json or {})
+        cycle_start_day = int(s_json.get("cycle_start_day") or s_json.get("payday_day") or 1)
+
+        eff_period: Literal["current_cycle", "previous_cycle", "custom"]
+        if period == "current_cycle":
+            eff_start, eff_end = compute_cycle_bounds(today, cycle_start_day)
+            eff_period = "current_cycle"
+        elif period == "previous_cycle":
+            cur_start, _ = compute_cycle_bounds(today, cycle_start_day)
+            eff_start, eff_end = compute_cycle_bounds(
+                cur_start - timedelta(days=1), cycle_start_day
+            )
+            eff_period = "previous_cycle"
+        elif start_date is None and end_date is None:
+            eff_start, eff_end = compute_cycle_bounds(today, cycle_start_day)
+            eff_period = "current_cycle"
+        else:
+            eff_end = end_date or today
+            eff_start = start_date or date(eff_end.year, eff_end.month, 1)
+            eff_period = "custom"
+
         return await ledger.get_spending_breakdown(
             session,
             user_id=user_id,
@@ -722,6 +794,8 @@ async def get_spending_breakdown(
             group_by=group_by,
             currency_mode=currency_mode,
             include_trip_accounts=include_trip_accounts,
+            exclude_non_expense=exclude_non_expense,
+            period=eff_period,
         )
 
 
@@ -762,6 +836,7 @@ async def sync_fx_rates(
 
 
 @router.get("/recurring-obligations", response_model=list[ObligationResponse])
+@router.get("/ledger/obligations", response_model=list[ObligationResponse])
 async def list_recurring_obligations(
     user_id: uuid.UUID = Depends(get_current_user_id),  # noqa: B008
     db: DatabaseManager = Depends(get_db_manager),  # noqa: B008
@@ -781,6 +856,11 @@ async def list_recurring_obligations(
 
 @router.post(
     "/recurring-obligations",
+    response_model=ObligationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@router.post(
+    "/ledger/obligations",
     response_model=ObligationResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -807,6 +887,7 @@ async def create_recurring_obligation(
 
 
 @router.patch("/recurring-obligations/{obligation_id}", response_model=ObligationResponse)
+@router.patch("/ledger/obligations/{obligation_id}", response_model=ObligationResponse)
 async def update_recurring_obligation(
     obligation_id: uuid.UUID,
     payload: ObligationUpdateRequest,
@@ -838,6 +919,7 @@ async def update_recurring_obligation(
 
 
 @router.delete("/recurring-obligations/{obligation_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/ledger/obligations/{obligation_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_recurring_obligation(
     obligation_id: uuid.UUID,
     user_id: uuid.UUID = Depends(get_current_user_id),  # noqa: B008

@@ -269,6 +269,7 @@ def _build_temporal_anchor(
         prev_y, prev_m = as_of.year, as_of.month - 1
     prev_start = date(prev_y, prev_m, 1)
     prev_end = date(prev_y, prev_m, calendar.monthrange(prev_y, prev_m)[1])
+    cur_month_total_days = calendar.monthrange(as_of.year, as_of.month)[1]
     week_start = as_of - timedelta(days=as_of.weekday())
     return {
         "today": as_of.isoformat(),
@@ -276,9 +277,12 @@ def _build_temporal_anchor(
         "current_month": f"{as_of.year:04d}-{as_of.month:02d}",
         "current_month_start": cur_start.isoformat(),
         "current_month_end": as_of.isoformat(),
+        "current_month_elapsed_days": as_of.day,
+        "current_month_total_days": cur_month_total_days,
         "previous_month": f"{prev_y:04d}-{prev_m:02d}",
         "previous_month_start": prev_start.isoformat(),
         "previous_month_end": prev_end.isoformat(),
+        "previous_month_total_days": prev_end.day,
         "this_week_start": week_start.isoformat(),
         "last_7_days_start": (as_of - timedelta(days=6)).isoformat(),
         "payday_day": payday_day,
@@ -360,6 +364,46 @@ class AgentCitation(BaseModel):
     source: str
 
 
+class EntityEvidenceSource(BaseModel):
+    """Single raw statement descriptor included inside an aggregated Copilot answer."""
+
+    merchant_raw: str
+    canonical_brand: str | None = None
+    tx_count: int
+    subtotal_base: str
+    subtotal_original: str
+    currency: str
+    subtotal_formatted: str
+    match_reason: str = "ledger_match"
+
+
+class EntityEvidenceGroup(BaseModel):
+    """Transparent entity cluster powering the consumer-calm collapsible Evidence Strip."""
+
+    cluster_label: str
+    canonical_brand: str | None = None
+    total_amount_base: str
+    total_amount_formatted: str
+    total_count: int
+    currency: str
+    start_date: str | None = None
+    end_date: str | None = None
+    tx_types: list[str] = Field(default_factory=list)
+    sources: list[EntityEvidenceSource] = Field(default_factory=list)
+
+
+class TableColumnMeta(BaseModel):
+    """First-class display column contract for GroundedTableCard (ADR-002 v2.1)."""
+
+    key: str
+    label_vi: str
+    label_en: str
+    kind: Literal[
+        "money", "percent", "count", "date", "datetime", "category", "tx_type", "text"
+    ] = "text"
+    currency: str | None = None
+
+
 class AgentChatResponse(BaseModel):
     """Structured grounded financial copilot response with optional HITL Action Card."""
 
@@ -372,7 +416,9 @@ class AgentChatResponse(BaseModel):
     data: dict[str, Any] = Field(default_factory=dict)
     table_columns: list[str] = Field(default_factory=list)
     table_rows: list[dict[str, Any]] = Field(default_factory=list)
+    table_schema: list[TableColumnMeta] = Field(default_factory=list)
     citations: list[AgentCitation] = Field(default_factory=list)
+    entity_evidence: list[EntityEvidenceGroup] = Field(default_factory=list)
     action_proposal: ActionProposalCard | None = None
     sql_query: str | None = None
     sql_attempts: int = 0
@@ -380,6 +426,7 @@ class AgentChatResponse(BaseModel):
     execution_path: list[str] = Field(default_factory=list)
     trace_id: str
     langfuse_metadata: dict[str, Any] = Field(default_factory=dict)
+    working_memory_snapshot: dict[str, Any] | None = None
     error: str | None = None
 
 
@@ -423,41 +470,65 @@ class AgentGraphState(TypedDict, total=False):
     error: str | None
 
 
-_ROUTER_SYSTEM_PROMPT = """You are AnFlow's structured Financial Copilot Router for Vietnamese residents living in Japan (primary currency JPY, secondary VND, default timezone Asia/Tokyo).
+_ROUTER_SYSTEM_PROMPT = """You are AnFlow's structured Financial Copilot Router for Vietnamese
+residents living in Japan (primary currency JPY, secondary VND, default timezone Asia/Tokyo).
 
-Analyze the user's current message together with the recent conversation history, temporal anchor, user's accounts, and category slugs. Return ONLY strict JSON matching `CopilotRouterPlan`.
+Analyze the user's current message together with the recent conversation history, temporal anchor,
+user's accounts, and category slugs. Return ONLY strict JSON matching `CopilotRouterPlan`.
 
 Modes:
 1. `read_tools`: Run 1 to 3 typed deterministic read tools in parallel:
    - `calculate_safe_to_spend(as_of_date?)`
-   - `get_spending_breakdown(start_date, end_date, group_by='category'|'merchant'|'currency'|'day', currency_mode='base'|'original', include_trip_accounts=false)`
-     * For comparing 2 periods (e.g. "tháng này với tháng trước", "tháng 11 vs tháng 12"), emit TWO `get_spending_breakdown` calls with distinct `start_date`/`end_date` and labels (`current_month`, `previous_month`, etc.).
-     * Set `include_trip_accounts=true` ONLY when the user explicitly asks about Vietnam trips, VND spending, or occasional trip accounts (e.g. TPBank / về VN).
+   - `get_spending_breakdown(start_date, end_date, group_by='category'|'merchant'|'currency'|'day',
+     currency_mode='base'|'original', include_trip_accounts=false)`
+     * For comparing 2 periods (e.g. "tháng này với tháng trước", "tháng 11 vs tháng 12"), emit TWO
+       `get_spending_breakdown` calls with distinct `start_date`/`end_date` and labels
+       (`current_month`, `previous_month`, etc.).
+     * Set `include_trip_accounts=true` ONLY when the user explicitly asks about Vietnam trips, VND
+       spending, or occasional trip accounts (e.g. TPBank / về VN).
    - `detect_recurring_subscriptions(lookback_days=120)`
    - `detect_spending_anomalies(period_days=30, baseline_days=90, include_trip_accounts=false)`
-   - `search_transactions(query?, category_slug?, start_date?, end_date?, currency?, min_amount?, max_amount?, limit=15)`
+   - `search_transactions(query?, category_slug?, start_date?, end_date?, currency?, min_amount?,
+     max_amount?, limit=15)`
    - `reconcile_account_balance(account_id, actual_balance, note?)`
-2. `propose_action`: When the user asks to log, edit/update, add a fixed bill, or change budget/income/payday/savings goal. Populate `action_intent` for ONE of:
-   - `log_transaction`: `amount`, `currency`, `merchant`, `tx_type`, `category_slug`, `occurred_at`, `account_name`, `note`
-   - `update_transaction`: `target_transaction_id` or `search_query`/`search_date`/`search_amount`/`pick_latest`, plus `new_category_slug`/`new_tx_type`/`new_merchant_normalized`/`new_amount`, `learn_merchant_memory=true`
+2. `propose_action`: When the user asks to log, edit/update, add a fixed bill, or change
+   budget/income/payday/savings goal. Populate `action_intent` for ONE of:
+   - `log_transaction`: `amount`, `currency`, `merchant`, `tx_type`, `category_slug`, `occurred_at`,
+     `account_name`, `note`
+   - `update_transaction`: `target_transaction_id` or
+     `search_query`/`search_date`/`search_amount`/`pick_latest`, plus
+     `new_category_slug`/`new_tx_type`/`new_merchant_normalized`/`new_amount`,
+     `learn_merchant_memory=true`
    - `upsert_fixed_obligation`: `obligation_name`, `amount`, `currency`, `cadence`, `due_day`
    - `update_budget_profile`: `monthly_income_base`, `payday_day`, `savings_goal_base`
-   Note: Japanese/Vietnamese unit conversions: `1 man` / `1 vạn` / `1万` = `10000` JPY; `1 triệu` / `1tr` = `1000000` VND; `1k` = `1000` VND. Emit exact numeric values in `action_intent`.
-3. `ad_hoc_sql`: Only for custom analytical queries not covered by the typed tools (rankings, cross-filters, counts).
-4. `coaching`: Financial advice, budgeting tips, saving strategies, or general personal finance guidance tailored to the user's real numbers.
-5. `clarify`: Only when a write request is missing critical fields (e.g. no amount to log) and cannot be safely inferred from history. Put a short, warm question in `clarifying_question`.
+   Note: Japanese/Vietnamese unit conversions: `1 man` / `1 vạn` / `1万` = `10000` JPY; `1 triệu` /
+   `1tr` = `1000000` VND; `1k` = `1000` VND. Emit exact numeric values in `action_intent`.
+3. `ad_hoc_sql`: Only for custom analytical queries not covered by the typed tools (rankings,
+   cross-filters, counts).
+4. `coaching`: Financial advice, budgeting tips, saving strategies, or general personal finance
+   guidance tailored to the user's real numbers.
+5. `clarify`: Only when a write request is missing critical fields (e.g. no amount to log) and
+   cannot be safely inferred from history. Put a short, warm question in `clarifying_question`.
 
-Resolve follow-up questions (e.g. "còn tháng trước thì sao?", "what about last month?") using the conversation history and the exact dates in `temporal_anchor`."""
+Resolve follow-up questions (e.g. "còn tháng trước thì sao?", "what about last month?") using the
+conversation history and the exact dates in `temporal_anchor`."""
 
 
-_SYNTHESIZER_SYSTEM_PROMPT = """You are AnFlow, a calm, thoughtful personal finance copilot for Vietnamese living in Japan.
-Write a clear, concise, human response in the exact `locale` specified in the payload (`vi`, `en`, or `ja`).
+_SYNTHESIZER_SYSTEM_PROMPT = """You are AnFlow, a calm, thoughtful personal finance copilot for
+Vietnamese living in Japan.
+Write a clear, concise, human response in the exact `locale` specified in the payload (`vi`, `en`,
+or `ja`).
 
 STRICT RULES:
-1. ZERO ARITHMETIC & ZERO INVENTED NUMBERS: Only cite figures explicitly present in `GROUNDED_DATA`. Prefer the preformatted strings in `formatted_hints` (e.g. ¥15,942, ₫50,887,000) and never output raw 4-decimal strings like `1380.0000` for JPY/VND.
-2. Natural formatting: Use concise sentences or short bullet points (`- ...`). NEVER dump semicolon-separated lists or expose internal SQL/JSON/tool names.
-3. For `propose_action`: Briefly confirm what will be recorded/updated and the Safe-to-Spend impact, then invite the user to tap Confirm or Cancel on the card below.
-4. For `coaching`: Give practical, empathetic, specific advice grounded directly in the user's Safe-to-Spend and top spending categories—never print a generic capability menu.
+1. ZERO ARITHMETIC & ZERO INVENTED NUMBERS: Only cite figures explicitly present in `GROUNDED_DATA`.
+   Prefer the preformatted strings in `formatted_hints` (e.g. ¥15,942, ₫50,887,000) and never output
+   raw 4-decimal strings like `1380.0000` for JPY/VND.
+2. Natural formatting: Use concise sentences or short bullet points (`- ...`). NEVER dump
+   semicolon-separated lists or expose internal SQL/JSON/tool names.
+3. For `propose_action`: Briefly confirm what will be recorded/updated and the Safe-to-Spend impact,
+   then invite the user to tap Confirm or Cancel on the card below.
+4. For `coaching`: Give practical, empathetic, specific advice grounded directly in the user's
+   Safe-to-Spend and top spending categories—never print a generic capability menu.
 5. Keep responses crisp (2–6 short lines)."""
 
 
@@ -506,9 +577,7 @@ def _build_formatted_hints(
                 prev["amount_original"], str(prev["currency_original"])
             )
         elif "amount" in prev and "currency" in prev:
-            hints["amount_original_fmt"] = format_money_prose(
-                prev["amount"], str(prev["currency"])
-            )
+            hints["amount_original_fmt"] = format_money_prose(prev["amount"], str(prev["currency"]))
         for key in (
             "safe_to_spend_before_total",
             "safe_to_spend_after_total",
@@ -571,7 +640,9 @@ def _build_formatted_hints(
         )
         hints["diff_amount_fmt"] = format_money_prose(delta["diff_amount"], base_ccy, signed=True)
         hints["diff_pct_fmt"] = (
-            f"{_format_pct_prose(delta['diff_pct'])}%" if delta.get("diff_pct") is not None else None
+            f"{_format_pct_prose(delta['diff_pct'])}%"
+            if delta.get("diff_pct") is not None
+            else None
         )
         hints["top_category_deltas"] = [
             {
@@ -868,7 +939,8 @@ def _build_deterministic_summary(
         if locale == "ja":
             return (
                 f"確認カードを作成しました：**{title}**。\n"
-                f"- Safe-to-Spend：{before_tot} → {after_tot}（{before_day}/日 → {after_day}/日）。\n"
+                f"- Safe-to-Spend：{before_tot} → {after_tot}（{before_day}/日 → {after_day}/日）。"
+                "\n"
                 "下の**確認**ボタンを押すまでデータは変更されません。"
             )
         return (
@@ -930,7 +1002,8 @@ def _build_deterministic_summary(
             return (
                 f"Hôm nay bạn có thể tiêu an toàn {daily_fmt}/ngày "
                 f"(tổng còn {total_fmt} cho {days_rem} ngày còn lại, khoảng {weekly_fmt}/tuần). "
-                f"Tính từ {liquid_fmt} khả dụng, trừ {ob_fmt} hóa đơn sắp tới và {sav_fmt} mục tiêu tiết kiệm."
+                f"Tính từ {liquid_fmt} khả dụng, trừ {ob_fmt} hóa đơn sắp tới và {sav_fmt} mục "
+                "tiêu tiết kiệm."
             )
         if locale == "ja":
             return (
@@ -984,7 +1057,10 @@ def _build_deterministic_summary(
                     f"{tool_result['start_date']}〜{tool_result['end_date']}の支出合計は"
                     f"{net_fmt}（{tx_cnt}件）です：\n" + "\n".join(bullet_lines)
                 )
-            return f"{tool_result['start_date']}〜{tool_result['end_date']}の支出はありません（{net_fmt}）。"
+            return (
+                f"{tool_result['start_date']}〜{tool_result['end_date']}"
+                f"の支出はありません（{net_fmt}）。"
+            )
         if bullet_lines:
             return (
                 f"You spent {net_fmt} across {tx_cnt} transactions from "
@@ -996,7 +1072,11 @@ def _build_deterministic_summary(
             f"{tool_result['start_date']} to {tool_result['end_date']} ({net_fmt})."
         )
 
-    if tool_name == "compare_spending_periods" and tool_result and "comparison_delta" in tool_result:
+    if (
+        tool_name == "compare_spending_periods"
+        and tool_result
+        and "comparison_delta" in tool_result
+    ):
         delta = tool_result["comparison_delta"]
         cur_p = delta["current_period"]
         base_p = delta["baseline_period"]
@@ -1080,7 +1160,7 @@ def _build_deterministic_summary(
             return "No recurring subscriptions were found in your recent history."
         lines = [
             f"- {s['merchant']}: {format_money_prose(s['average_amount_original'], s['currency'])}/"
-            f"{_CADENCE_LABELS_VI.get(str(s['cadence']), str(s['cadence'])) if locale == 'vi' else s['cadence']}"
+            f"{_CADENCE_LABELS_VI.get(str(s['cadence']), str(s['cadence'])) if locale == 'vi' else s['cadence']}"  # noqa: E501
             for s in subs[:5]
         ]
         if locale == "vi":
@@ -1124,13 +1204,9 @@ def _build_deterministic_summary(
                 else str(a.get("merchant") or a.get("title") or "")
             )
             if locale == "vi":
-                lines.append(
-                    f"- {label}: {cur_fmt} (gấp {a['ratio']} lần mức thường {base_fmt})"
-                )
+                lines.append(f"- {label}: {cur_fmt} (gấp {a['ratio']} lần mức thường {base_fmt})")
             else:
-                lines.append(
-                    f"- {label}: {cur_fmt} ({a['ratio']}× your usual {base_fmt})"
-                )
+                lines.append(f"- {label}: {cur_fmt} ({a['ratio']}× your usual {base_fmt})")
         if locale == "vi":
             return f"Phát hiện {len(anoms)} khoản chi tăng bất thường:\n" + "\n".join(lines)
         if locale == "ja":
@@ -1150,11 +1226,19 @@ def _build_deterministic_summary(
 
     if intent == "coaching" and tool_result and isinstance(tool_result.get("results"), list):
         sts_entry = next(
-            (r["result"] for r in tool_result["results"] if r["tool_name"] == "calculate_safe_to_spend"),
+            (
+                r["result"]
+                for r in tool_result["results"]
+                if r["tool_name"] == "calculate_safe_to_spend"
+            ),
             None,
         )
         brk_entry = next(
-            (r["result"] for r in tool_result["results"] if r["tool_name"] == "get_spending_breakdown"),
+            (
+                r["result"]
+                for r in tool_result["results"]
+                if r["tool_name"] == "get_spending_breakdown"
+            ),
             None,
         )
         lines = []
@@ -1164,11 +1248,13 @@ def _build_deterministic_summary(
             sav_fmt = format_money_prose(sts_entry["monthly_savings_target_base"], base_ccy)
             if locale == "vi":
                 lines.append(
-                    f"Hiện bạn còn {total_fmt} tiêu an toàn (~{daily_fmt}/ngày) sau khi giữ lại {sav_fmt} tiết kiệm."
+                    f"Hiện bạn còn {total_fmt} tiêu an toàn (~{daily_fmt}/ngày) sau khi giữ lại "
+                    f"{sav_fmt} tiết kiệm."
                 )
             else:
                 lines.append(
-                    f"You currently have {total_fmt} safe to spend (~{daily_fmt}/day) after setting aside {sav_fmt} for savings."
+                    f"You currently have {total_fmt} safe to spend (~{daily_fmt}/day) after "
+                    f"setting aside {sav_fmt} for savings."
                 )
         if brk_entry and brk_entry.get("buckets"):
             top_b = brk_entry["buckets"][0]
@@ -1177,12 +1263,14 @@ def _build_deterministic_summary(
             if locale == "vi":
                 lines.append(
                     f"- Danh mục chi nhiều nhất tháng này là {top_cat} ({top_fmt}). "
-                    "Nếu muốn tăng dư địa cuối tháng, bạn có thể ưu tiên đặt nhịp chi nhẹ lại ở nhóm này hoặc kiểm tra các gói đăng ký định kỳ."
+                    "Nếu muốn tăng dư địa cuối tháng, bạn có thể ưu tiên đặt nhịp chi nhẹ lại ở "
+                    "nhóm này hoặc kiểm tra các gói đăng ký định kỳ."
                 )
             else:
                 lines.append(
                     f"- Your top spending category this month is {top_cat} ({top_fmt}). "
-                    "Pacing that category slightly or trimming unused recurring bills will widen your daily headroom."
+                    "Pacing that category slightly or trimming unused recurring bills will widen "
+                    "your daily headroom."
                 )
         if lines:
             return "\n".join(lines)
@@ -1191,11 +1279,14 @@ def _build_deterministic_summary(
         if sql_rows:
             lines = [f"- {_format_sql_row_preview(row, base_ccy, locale)}" for row in sql_rows[:5]]
             if locale == "vi":
-                return f"Mình đã kiểm tra sổ chi tiêu và tìm thấy {len(sql_rows)} kết quả:\n" + "\n".join(
-                    lines
+                return (
+                    f"Mình đã kiểm tra sổ chi tiêu và tìm thấy {len(sql_rows)} kết quả:\n"
+                    + "\n".join(lines)
                 )
             if locale == "ja":
-                return f"家計データから{len(sql_rows)}件の結果が見つかりました：\n" + "\n".join(lines)
+                return f"家計データから{len(sql_rows)}件の結果が見つかりました：\n" + "\n".join(
+                    lines
+                )
             return f"Here is what I found across {len(sql_rows)} result(s):\n" + "\n".join(lines)
         if locale == "vi":
             return "Chưa có dữ liệu chi tiêu phù hợp với câu hỏi này."
@@ -1209,7 +1300,9 @@ def _build_deterministic_summary(
             "tìm giao dịch, hoặc nhắn trực tiếp để ghi/sửa giao dịch và cập nhật ngân sách nhé."
         )
     if locale == "ja":
-        return "支出の分析、月別比較、取引検索、または取引記録や予算更新などお気軽にお聞きください。"
+        return (
+            "支出の分析、月別比較、取引検索、または取引記録や予算更新などお気軽にお聞きください。"
+        )
     return (
         "Ask me anything about your safe-to-spend, monthly comparisons, transaction search, "
         "or tell me to log a transaction or update your budget."
@@ -1427,10 +1520,10 @@ class FinancialAgent:
                 target_date = (
                     date.fromisoformat(str(args["as_of_date"])) if args.get("as_of_date") else as_of
                 )
-                res = await self._tools.calculate_safe_to_spend(
+                sts_res = await self._tools.calculate_safe_to_spend(
                     user_id=uid, as_of_date=target_date
                 )
-                return tool_name, res, None
+                return tool_name, sts_res, None
 
             if tool_name == "get_spending_breakdown":
                 start_d = (
@@ -1438,9 +1531,7 @@ class FinancialAgent:
                     if args.get("start_date")
                     else date(as_of.year, as_of.month, 1)
                 )
-                end_d = (
-                    date.fromisoformat(str(args["end_date"])) if args.get("end_date") else as_of
-                )
+                end_d = date.fromisoformat(str(args["end_date"])) if args.get("end_date") else as_of
                 group_by = cast(
                     Literal["category", "merchant", "currency", "day"],
                     args.get("group_by", "category")
@@ -1454,7 +1545,7 @@ class FinancialAgent:
                     else "base",
                 )
                 include_trip = bool(args.get("include_trip_accounts", False))
-                res = await self._tools.get_spending_breakdown(
+                brk_res = await self._tools.get_spending_breakdown(
                     user_id=uid,
                     start_date=start_d,
                     end_date=end_d,
@@ -1462,35 +1553,33 @@ class FinancialAgent:
                     currency_mode=currency_mode,
                     include_trip_accounts=include_trip,
                 )
-                return tool_name, res, None
+                return tool_name, brk_res, None
 
             if tool_name == "detect_recurring_subscriptions":
                 lookback = int(args.get("lookback_days", 120) or 120)
-                res = await self._tools.detect_recurring_subscriptions(
+                sub_res = await self._tools.detect_recurring_subscriptions(
                     user_id=uid, lookback_days=lookback, as_of_date=as_of
                 )
-                return tool_name, res, None
+                return tool_name, sub_res, None
 
             if tool_name == "detect_spending_anomalies":
                 period_days = int(args.get("period_days", 30) or 30)
                 baseline_days = int(args.get("baseline_days", 90) or 90)
                 include_trip = bool(args.get("include_trip_accounts", False))
-                res = await self._tools.detect_spending_anomalies(
+                anom_res = await self._tools.detect_spending_anomalies(
                     user_id=uid,
                     period_days=period_days,
                     baseline_days=baseline_days,
                     as_of_date=as_of,
                     include_trip_accounts=include_trip,
                 )
-                return tool_name, res, None
+                return tool_name, anom_res, None
 
             if tool_name == "search_transactions":
-                start_d = (
-                    date.fromisoformat(str(args["start_date"]))
-                    if args.get("start_date")
-                    else None
+                search_start_d = (
+                    date.fromisoformat(str(args["start_date"])) if args.get("start_date") else None
                 )
-                end_d = (
+                search_end_d = (
                     date.fromisoformat(str(args["end_date"])) if args.get("end_date") else None
                 )
                 min_amt = (
@@ -1503,21 +1592,19 @@ class FinancialAgent:
                     if args.get("max_amount") is not None
                     else None
                 )
-                res = await self._tools.search_transactions(
+                search_res = await self._tools.search_transactions(
                     user_id=uid,
                     query=str(args["query"]) if args.get("query") else None,
-                    category_slug=str(args["category_slug"])
-                    if args.get("category_slug")
-                    else None,
-                    start_date=start_d,
-                    end_date=end_d,
+                    category_slug=str(args["category_slug"]) if args.get("category_slug") else None,
+                    start_date=search_start_d,
+                    end_date=search_end_d,
                     currency=str(args["currency"]) if args.get("currency") else None,
                     min_amount=min_amt,
                     max_amount=max_amt,
                     limit=int(args.get("limit", 15) or 15),
                     include_trip_accounts=bool(args.get("include_trip_accounts", True)),
                 )
-                return tool_name, res, None
+                return tool_name, search_res, None
 
             if tool_name == "reconcile_account_balance":
                 raw_acct = args.get("account_id")
@@ -1531,13 +1618,13 @@ class FinancialAgent:
                     )
                 acct_uuid = uuid.UUID(str(raw_acct))
                 bal_dec = Decimal(str(raw_bal))
-                res = await self._tools.reconcile_account_balance(
+                rec_res = await self._tools.reconcile_account_balance(
                     user_id=uid,
                     account_id=acct_uuid,
                     actual_balance=bal_dec,
                     note=str(args.get("note")) if args.get("note") else None,
                 )
-                return tool_name, res, None
+                return tool_name, rec_res, None
 
             return tool_name, None, f"Unknown typed tool: {tool_name}"
         except Exception as exc:
@@ -1689,7 +1776,8 @@ class FinancialAgent:
                 "selected_tool": "clarify_action",
                 "clarifying_question": state.get("clarifying_question")
                 or (
-                    "Bạn cho mình thêm chi tiết (số tiền, tên cửa hàng hoặc khoản cần cập nhật) nhé?"
+                    "Bạn cho mình thêm chi tiết (số tiền, tên cửa hàng hoặc khoản cần cập nhật) "
+                    "nhé?"
                     if locale == "vi"
                     else "Could you share more details (amount, merchant, or setting to update)?"
                 ),
@@ -1704,9 +1792,13 @@ class FinancialAgent:
                 "tool_badge": "guidance",
                 "selected_tool": "clarify_action",
                 "clarifying_question": (
-                    "Mình chưa đọc rõ thông tin để tạo thẻ xác nhận. Bạn nói rõ lại số tiền và nội dung giúp mình nhé."
+                    "Mình chưa đọc rõ thông tin để tạo thẻ xác nhận. Bạn nói rõ lại số tiền và nội "
+                    "dung giúp mình nhé."
                     if locale == "vi"
-                    else "I couldn't parse all required fields for that action. Could you restate the amount and details?"
+                    else (
+                        "I couldn't parse all required fields for that action. Could you restate "
+                        "the amount and details?"
+                    )
                 ),
                 "execution_path": path,
             }
@@ -1860,8 +1952,10 @@ class FinancialAgent:
         answer = deterministic_fallback
 
         has_grounded_context = bool(tool_result or action_proposal or sql_rows)
-        should_call_llm = has_grounded_context and not clarifying_q and not (
-            error and not tool_result and not sql_rows and not action_proposal
+        should_call_llm = (
+            has_grounded_context
+            and not clarifying_q
+            and not (error and not tool_result and not sql_rows and not action_proposal)
         )
 
         if should_call_llm:
@@ -1889,8 +1983,7 @@ class FinancialAgent:
                 {
                     "role": "user",
                     "content": (
-                        "GROUNDED_DATA_JSON:\n"
-                        f"{json.dumps(synth_payload, ensure_ascii=False)}"
+                        f"GROUNDED_DATA_JSON:\n{json.dumps(synth_payload, ensure_ascii=False)}"
                     ),
                 },
             ]

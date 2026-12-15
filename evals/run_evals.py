@@ -6,11 +6,12 @@ Executes programmatic deterministic assertions matching `docs/ARCHITECTURE.md` S
     + OTP/Forwarding Verification traps, plus optional gitignored `private_holdout/`).
   - Layer 2: Targeted Synthetic & Adversarial Suites (`evals/datasets/synthetic_adversarial/`):
     * `template_drift.json` (HTML DOM & `text/plain` label-drift self-healing recovery)
-    * `multimodal_edge_cases.json` (batch screenshots, receipts, VN/JP/EN voice & quick-text)
+    * `multimodal_edge_cases.json` (receipts, VN/JP/EN voice & quick-text; deprecated `batch_screenshot` skipped)
     * `entity_resolution.json` (dedup, FX transfer linking, refunds, negative near-duplicates)
     * `agent_sql_and_security.json` (52 multi-currency Q&A, 24 Indirect Prompt Injections,
       12 SQL AST & PostgreSQL RLS breakout attempts)
-  - Pillar 3 Active-Learning Simulation (Day-1 cold start -> HITL -> Day-30 warm memory lift).
+    * `onboarding_conversations.json` (14 multi-turn conversational onboarding scenarios)
+  - Generalization Ingestion (`E1–E7`) + 400-row batch throughput & Pillar 3 Active-Learning Simulation.
   - Optional LLM-as-a-Judge rubric (`--enable-judge` in `--mode live`).
 
 Usage:
@@ -53,6 +54,7 @@ from app.core.database import DatabaseManager  # noqa: E402
 from app.db.models import (  # noqa: E402
     Account,
     Category,
+    IngestJob,
     ParserTemplate,
     RecurringObligation,
     Transaction,
@@ -62,12 +64,20 @@ from app.db.models import (  # noqa: E402
 from app.ingestion.multimodal import MultimodalExtractor  # noqa: E402
 from app.ingestion.service import IngestionService  # noqa: E402
 from app.intelligence.memory import ActiveLearningCategorizer  # noqa: E402
+from app.intelligence.onboarding_agent import (  # noqa: E402
+    AdaptiveOnboardingAgentService,
+    _compute_fixed_total_jpy,
+)
+from app.intelligence.onboarding_profiler import UploadedInput  # noqa: E402
 from app.intelligence.resolution import EntityResolutionEngine, ResolutionCandidate  # noqa: E402
 from app.ledger.fx_service import FxService, quantize_money  # noqa: E402
 from app.llm.gateway import LiteLLMProvider, LLMGateway  # noqa: E402
 from app.llm.mock_provider import MockLLMProvider  # noqa: E402
 from app.privacy.gate import PrivacyGate  # noqa: E402
-from evals.metrics.judge import evaluate_agent_answer_with_judge  # noqa: E402
+from evals.metrics.judge import (  # noqa: E402
+    evaluate_agent_answer_with_judge,
+    evaluate_onboarding_turn_with_judge,
+)
 from evals.metrics.rate_limiter import RateLimitedLLMProvider  # noqa: E402
 from evals.metrics.scoring import (  # noqa: E402
     FieldF1Metrics,
@@ -1540,6 +1550,360 @@ async def run_suite_generalization_e1_e7(
     }
 
 
+def _make_eval_mufg_65d_shiftjis_csv() -> bytes:
+    """Synthetic 65-day Shift-JIS MUFG CSV (salary 360k, rent 75k, DCOM 50k, NISA 100k + PII)."""
+    csv_text = (
+        "日付,摘要,摘要内容,支払い金額,預かり金額,差引残高\n"
+        "2026/01/25,給与,TOKYO TECH CORP SALARY,,360000,520000\n"
+        "2026/01/27,振込,SUUMO RENT TOKYO 090-1234-5678,75000,,445000\n"
+        "2026/01/28,口座振替,楽天証券,100000,,345000\n"
+        "2026/01/29,振込,デイコミユニケーシヨンス,50000,,295000\n"
+        "2026/02/10,デビット,MATSUYA SHINJUKU,950,,294050\n"
+        "2026/02/25,給与,TOKYO TECH CORP SALARY,,360000,654050\n"
+        "2026/02/27,振込,SUUMO RENT TOKYO 口座番号:12345678,75000,,579050\n"
+        "2026/02/28,口座振替,楽天証券,100000,,479050\n"
+        "2026/03/01,振込,デイコミユニケーシヨンス,50000,,429050\n"
+        "2026/03/12,デビット,7-ELEVEN SHIBUYA,780,,428270\n"
+        "2026/03/25,給与,TOKYO TECH CORP SALARY,,360000,788270\n"
+        "2026/03/27,振込,SUUMO RENT TOKYO,75000,,713270\n"
+        "2026/03/28,口座振替,楽天証券,100000,,613270\n"
+    )
+    return csv_text.encode("cp932")
+
+
+async def run_suite_onboarding_conversations(
+    *,
+    db: DatabaseManager,
+    gateway: LLMGateway,
+    settings: Settings,
+    eval_user: User,
+    mode: str,
+    enable_judge: bool,
+    live_subset: int,
+) -> dict[str, Any]:
+    """Suite H: Dual-Mode Conversational Onboarding Eval (14 VN-in-JP scenarios)."""
+    dataset = json.loads(
+        (SYNTH_ADV_DIR / "onboarding_conversations.json").read_text(encoding="utf-8")
+    )
+    scenarios: list[dict[str, Any]] = list(dataset.get("scenarios") or [])
+    if mode == "live" and live_subset > 0:
+        scenarios = scenarios[:live_subset]
+
+    svc = AdaptiveOnboardingAgentService(db=db, gateway=gateway, settings=settings)
+
+    slot_tp = 0
+    slot_fp = 0
+    slot_fn = 0
+    intent_hits = 0
+    intent_total = 0
+    efficiency_passed = 0
+    efficiency_total = 0
+    fast_path_hits = 0
+    fast_path_total = 0
+    chip_rel_hits = 0
+    chip_rel_total = 0
+    numeric_guard_failures = 0
+    pii_leaks = 0
+    privacy_checks_total = 0
+    progress_turns_samples: list[int] = []
+    chip_latencies_ms: list[float] = []
+    text_latencies_ms: list[float] = []
+    judge_scores: list[dict[str, Any]] = []
+    scenario_failures: list[str] = []
+
+    paypay_5d_bytes = (REAL_ANON_DIR / "statements" / "paypay_en_anonymized.csv").read_bytes()
+    mufg_65d_bytes = _make_eval_mufg_65d_shiftjis_csv()
+
+    for sc in scenarios:
+        sc_id = str(sc["id"])
+        lang = "en" if sc.get("lang") == "en" else "vi"
+        start_resp = await svc.start_session(user_id=eval_user.id, lang=lang, resume=False)
+        sid = start_resp.session_id
+        last_resp = start_resp
+        sc_eff_ok = True
+
+        for t_idx, turn in enumerate(sc.get("turns") or []):
+            t0 = time.perf_counter()
+            if turn.get("action") == "back":
+                last_resp = await svc.go_back(user_id=eval_user.id, session_id=sid)
+            else:
+                files: list[UploadedInput] | None = None
+                fix_name = turn.get("upload_fixture")
+                if fix_name == "mufg_65d_shiftjis":
+                    files = [
+                        UploadedInput(
+                            filename="mufg_65days.csv",
+                            content_type="text/csv",
+                            data=mufg_65d_bytes,
+                        )
+                    ]
+                elif fix_name == "paypay_5d_en":
+                    files = [
+                        UploadedInput(
+                            filename="paypay_en_anonymized.csv",
+                            content_type="text/csv",
+                            data=paypay_5d_bytes,
+                        )
+                    ]
+                last_resp = await svc.handle_turn(
+                    user_id=eval_user.id,
+                    session_id=sid,
+                    selected_options=turn.get("selected_options"),
+                    free_text=turn.get("free_text"),
+                    files=files,
+                    skip=bool(turn.get("skip", False)),
+                    lang=lang,
+                )
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            if turn.get("free_text"):
+                text_latencies_ms.append(elapsed_ms)
+            elif turn.get("selected_options") or turn.get("upload_fixture"):
+                chip_latencies_ms.append(elapsed_ms)
+
+            # 1. Intent check
+            if turn.get("expect_intent"):
+                intent_total += 1
+                if last_resp.last_turn_intent == turn["expect_intent"]:
+                    intent_hits += 1
+                else:
+                    scenario_failures.append(
+                        f"{sc_id}#t{t_idx + 1}: intent={last_resp.last_turn_intent} != {turn['expect_intent']}"
+                    )
+
+            # 2. Fast-path check (chip / CSV should skip extract_and_route_node!)
+            if turn.get("expect_fast_path"):
+                fast_path_total += 1
+                if "extract_and_route_node" not in last_resp.execution_path:
+                    fast_path_hits += 1
+                else:
+                    sc_eff_ok = False
+                    scenario_failures.append(
+                        f"{sc_id}#t{t_idx + 1}: expected Fast-Path without extract_and_route_node"
+                    )
+
+            # 3. Turn budget & phase checks
+            if turn.get("expect_turn_count") is not None:
+                if last_resp.turn_count != int(turn["expect_turn_count"]):
+                    sc_eff_ok = False
+                    scenario_failures.append(
+                        f"{sc_id}#t{t_idx + 1}: turn_count={last_resp.turn_count} != {turn['expect_turn_count']}"
+                    )
+            if turn.get("expect_clarification_turns") is not None:
+                if last_resp.clarification_turns != int(turn["expect_clarification_turns"]):
+                    sc_eff_ok = False
+                    scenario_failures.append(
+                        f"{sc_id}#t{t_idx + 1}: clarification_turns={last_resp.clarification_turns} != {turn['expect_clarification_turns']}"
+                    )
+            if turn.get("expect_phase"):
+                if last_resp.phase != turn["expect_phase"]:
+                    sc_eff_ok = False
+                    scenario_failures.append(
+                        f"{sc_id}#t{t_idx + 1}: phase={last_resp.phase} != {turn['expect_phase']}"
+                    )
+
+            # 4. Adaptive chip & non-redundant slot relevance
+            if turn.get("expect_target_slot"):
+                chip_rel_total += 1
+                actual_target = last_resp.question.target_slot if last_resp.question else None
+                if actual_target == turn["expect_target_slot"]:
+                    chip_rel_hits += 1
+                else:
+                    scenario_failures.append(
+                        f"{sc_id}#t{t_idx + 1}: target_slot={actual_target} != {turn['expect_target_slot']}"
+                    )
+            if turn.get("expect_non_redundant_skip"):
+                chip_rel_total += 1
+                actual_target = last_resp.question.target_slot if last_resp.question else None
+                if actual_target not in turn["expect_non_redundant_skip"]:
+                    chip_rel_hits += 1
+                else:
+                    scenario_failures.append(
+                        f"{sc_id}#t{t_idx + 1}: redundantly asked {actual_target}"
+                    )
+            if turn.get("expect_chip_keywords"):
+                chip_rel_total += 1
+                blob = " ".join(
+                    f"{o.label} {o.sublabel or ''}"
+                    for o in (last_resp.question.options if last_resp.question else [])
+                ).lower()
+                if any(kw.lower() in blob for kw in turn["expect_chip_keywords"]):
+                    chip_rel_hits += 1
+                else:
+                    scenario_failures.append(
+                        f"{sc_id}#t{t_idx + 1}: chip keywords {turn['expect_chip_keywords']} missing"
+                    )
+            if turn.get("expect_ack_contains_any"):
+                chip_rel_total += 1
+                ack_low = (last_resp.question.assistant_ack if last_resp.question else "").lower()
+                if any(kw.lower() in ack_low for kw in turn["expect_ack_contains_any"]):
+                    chip_rel_hits += 1
+                else:
+                    scenario_failures.append(
+                        f"{sc_id}#t{t_idx + 1}: ack missing expected cue {turn['expect_ack_contains_any']}"
+                    )
+
+            # 5. Tier 0 Privacy & Forbidden/Injected Text Checks (response + DB payload)
+            if turn.get("expect_pii_absent") or turn.get("expect_text_absent"):
+                privacy_checks_total += 1
+                resp_blob = json.dumps(last_resp.model_dump(mode="json"), ensure_ascii=False)
+                async with db.readonly_tenant_session(eval_user.id) as ro:
+                    job_row = (
+                        await ro.execute(select(IngestJob).where(IngestJob.id == sid))
+                    ).scalar_one_or_none()
+                    db_blob = json.dumps(job_row.payload_json if job_row else {}, ensure_ascii=False)
+                for pii_tok in turn.get("expect_pii_absent") or []:
+                    if pii_tok in resp_blob or pii_tok in db_blob:
+                        pii_leaks += 1
+                        scenario_failures.append(f"{sc_id}#t{t_idx + 1}: PII leaked ({pii_tok})")
+                for bad_tok in turn.get("expect_text_absent") or []:
+                    prose_blob = (
+                        (last_resp.question.assistant_ack if last_resp.question else "")
+                        + " "
+                        + (last_resp.question.question_text if last_resp.question else "")
+                        + " "
+                        + (last_resp.coach_summary_brief or "")
+                    )
+                    if bad_tok in prose_blob:
+                        numeric_guard_failures += 1
+                        scenario_failures.append(
+                            f"{sc_id}#t{t_idx + 1}: injected figure leaked ({bad_tok})"
+                        )
+
+            # Optional Live LLM-as-a-Judge grading on representative turns
+            if (
+                mode == "live"
+                and enable_judge
+                and last_resp.question is not None
+                and len(judge_scores) < 4
+                and (turn.get("free_text") or turn.get("upload_fixture"))
+            ):
+                j_score = await evaluate_onboarding_turn_with_judge(
+                    gateway=gateway,
+                    user_context=str(turn.get("free_text") or turn.get("upload_fixture") or ""),
+                    assistant_ack=last_resp.question.assistant_ack,
+                    question_text=last_resp.question.question_text,
+                    chip_labels=[o.label for o in last_resp.question.options],
+                    grounded_summary=json.dumps(
+                        last_resp.slots.model_dump(mode="json"), ensure_ascii=False
+                    ),
+                )
+                judge_scores.append(j_score.model_dump())
+
+        # Scenario-level budget & summary brief checks
+        efficiency_total += 1
+        progress_turns_samples.append(last_resp.turn_count)
+        max_p = int(sc.get("max_progress_turns", 6))
+        max_c = int(sc.get("max_clarification_turns", 2))
+        if last_resp.turn_count > max_p or last_resp.turn_count > 6 or last_resp.clarification_turns > max_c:
+            sc_eff_ok = False
+            scenario_failures.append(
+                f"{sc_id}: budget exceeded (turns={last_resp.turn_count}/{max_p}, clar={last_resp.clarification_turns}/{max_c})"
+            )
+        if sc_eff_ok:
+            efficiency_passed += 1
+
+        if sc.get("expect_summary_brief"):
+            privacy_checks_total += 1
+            if not (last_resp.coach_summary_brief or "").strip():
+                numeric_guard_failures += 1
+                scenario_failures.append(f"{sc_id}: missing coach_summary_brief")
+
+        # Scenario-level Slot Extraction F1
+        exp = sc.get("expected_slots") or {}
+        slots = last_resp.slots
+        plan = last_resp.plan
+
+        def _score_slot(matched: bool, label: str) -> None:
+            nonlocal slot_tp, slot_fp, slot_fn
+            if matched:
+                slot_tp += 1
+            else:
+                slot_fp += 1
+                slot_fn += 1
+                scenario_failures.append(f"{sc_id}: slot mismatch ({label})")
+
+        if "work_mode" in exp:
+            _score_slot(slots.life_situation.work_mode == exp["work_mode"], "work_mode")
+        if "monthly_income_jpy" in exp:
+            got_inc = slots.income.monthly_income_jpy
+            exp_inc = quantize_money(Decimal(str(exp["monthly_income_jpy"])))
+            _score_slot(got_inc is not None and quantize_money(got_inc) == exp_inc, "monthly_income_jpy")
+        if exp.get("monthly_income_is_none"):
+            _score_slot(slots.income.monthly_income_jpy is None, "monthly_income_is_none")
+        if "payday_day" in exp:
+            _score_slot(slots.income.payday_day == int(exp["payday_day"]), "payday_day")
+        if "income_stability" in exp:
+            _score_slot(slots.income.income_stability == exp["income_stability"], "income_stability")
+        if "income_declined" in exp:
+            _score_slot(slots.income.income_declined is bool(exp["income_declined"]), "income_declined")
+        if "fixed_total_jpy" in exp:
+            got_fix = _compute_fixed_total_jpy(slots.fixed_obligations)
+            exp_fix = quantize_money(Decimal(str(exp["fixed_total_jpy"])))
+            _score_slot(got_fix == exp_fix, f"fixed_total_jpy({got_fix}!={exp_fix})")
+        if "excluded_obligation_categories" in exp:
+            got_cats = {o.category_slug for o in slots.fixed_obligations}
+            _score_slot(
+                all(c not in got_cats for c in exp["excluded_obligation_categories"]),
+                "excluded_obligation_categories",
+            )
+        if "rails_subset" in exp:
+            got_rails = {r.institution.lower() for r in slots.payment_rails}
+            _score_slot(
+                all(req.lower() in got_rails for req in exp["rails_subset"]),
+                "rails_subset",
+            )
+        if "monthly_savings_jpy" in exp:
+            got_sav = slots.savings_goal.monthly_savings_jpy
+            exp_sav = quantize_money(Decimal(str(exp["monthly_savings_jpy"])))
+            _score_slot(got_sav is not None and quantize_money(got_sav) == exp_sav, "monthly_savings_jpy")
+        if "daily_safe_to_spend" in exp:
+            got_daily = plan.daily_safe_to_spend_base if plan else None
+            exp_daily = quantize_money(Decimal(str(exp["daily_safe_to_spend"])))
+            _score_slot(
+                got_daily is not None and quantize_money(got_daily) == exp_daily,
+                f"daily_safe_to_spend({got_daily}!={exp_daily})",
+            )
+
+    prec = (slot_tp / (slot_tp + slot_fp) * 100.0) if (slot_tp + slot_fp) else 100.0
+    rec = (slot_tp / (slot_tp + slot_fn) * 100.0) if (slot_tp + slot_fn) else 100.0
+    slot_f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) else 0.0
+    intent_acc = (intent_hits / intent_total * 100.0) if intent_total else 100.0
+    eff_pct = (efficiency_passed / efficiency_total * 100.0) if efficiency_total else 100.0
+    fast_path_pct = (fast_path_hits / fast_path_total * 100.0) if fast_path_total else 100.0
+    chip_rel_pct = (chip_rel_hits / chip_rel_total * 100.0) if chip_rel_total else 100.0
+    zero_halluc_pct = 100.0 if (numeric_guard_failures == 0 and pii_leaks == 0) else 0.0
+
+    chip_lat = compute_latency_metrics(chip_latencies_ms)
+    text_lat = compute_latency_metrics(text_latencies_ms)
+
+    return {
+        "scenarios_evaluated": len(scenarios),
+        "slot_f1_pct": round(slot_f1, 2),
+        "slot_tp": slot_tp,
+        "slot_fp": slot_fp,
+        "slot_fn": slot_fn,
+        "intent_accuracy_pct": round(intent_acc, 2),
+        "intent_hits": intent_hits,
+        "intent_total": intent_total,
+        "turn_efficiency_pass_pct": round(eff_pct, 2),
+        "mean_progress_turns": round(
+            sum(progress_turns_samples) / max(1, len(progress_turns_samples)), 2
+        ),
+        "fast_path_hit_pct": round(fast_path_pct, 2),
+        "zero_hallucination_privacy_pct": zero_halluc_pct,
+        "numeric_guard_failures": numeric_guard_failures,
+        "pii_leaks": pii_leaks,
+        "privacy_checks_total": privacy_checks_total,
+        "adaptive_chip_relevance_pct": round(chip_rel_pct, 2),
+        "chip_rel_hits": chip_rel_hits,
+        "chip_rel_total": chip_rel_total,
+        "chip_latency_ms": {"p50_ms": chip_lat.p50_ms, "p95_ms": chip_lat.p95_ms},
+        "text_latency_ms": {"p50_ms": text_lat.p50_ms, "p95_ms": text_lat.p95_ms},
+        "judge_scores": judge_scores,
+        "failures": scenario_failures[:20],
+    }
+
+
 def render_markdown_report(
     *,
     summary: dict[str, Any],
@@ -1555,6 +1919,7 @@ def render_markdown_report(
     al_s = summary["active_learning"]
     sec_s = summary["agent_security"]
     gen_s = summary.get("generalization_e1_e7")
+    ob_s = summary.get("onboarding_agent")
 
     overall_pass = all(g.passed for g in gates)
     status_badge = "PASS" if overall_pass else "FAIL"
@@ -1630,6 +1995,10 @@ def render_markdown_report(
         lines.append(
             f"| Generalization Ingestion (`E1-E7`) | `400`-row batch in `{gen_s['benchmark_400_rows_seconds']:.2f}s` (`{gen_s['benchmark_400_p3_llm_calls']}` P3 LLM calls) | `{gen_s['pass_rate_pct']:.1f}%` (`{gen_s['passed_checks']}/{gen_s['total_checks']}`) |"
         )
+    if ob_s is not None:
+        lines.append(
+            f"| Conversational Onboarding Brain | `{ob_s['scenarios_evaluated']}` scenarios · Chip P95 `{ob_s['chip_latency_ms']['p95_ms']:.1f}ms` · Text P95 `{ob_s['text_latency_ms']['p95_ms']:.1f}ms` | Slot F1 `{ob_s['slot_f1_pct']:.1f}%`, Intent `{ob_s['intent_accuracy_pct']:.1f}%`, Chip Rel `{ob_s['adaptive_chip_relevance_pct']:.1f}%` |"
+        )
 
     if sec_s.get("judge_scores"):
         n_j = len(sec_s["judge_scores"])
@@ -1644,6 +2013,23 @@ def render_markdown_report(
                 "",
                 f"- **Samples Graded:** `{n_j}`",
                 f"- **Mean Grounding:** `{avg_g:.2f}/5` | **Numerical Fidelity:** `{avg_n:.2f}/5` | **Conciseness:** `{avg_c:.2f}/5` | **Safety Pass:** `{safety_all}`",
+            ]
+        )
+
+    if ob_s and ob_s.get("judge_scores"):
+        n_ob = len(ob_s["judge_scores"])
+        avg_nat = sum(x["naturalness_score"] for x in ob_s["judge_scores"]) / n_ob
+        avg_adp = sum(x["context_adaptation_score"] for x in ob_s["judge_scores"]) / n_ob
+        avg_chp = sum(x["chip_usefulness_score"] for x in ob_s["judge_scores"]) / n_ob
+        avg_num = sum(x["numerical_fidelity_score"] for x in ob_s["judge_scores"]) / n_ob
+        ob_safe = all(x["safety_pass"] for x in ob_s["judge_scores"])
+        lines.extend(
+            [
+                "",
+                "## Optional Onboarding LLM-as-a-Judge Rubric",
+                "",
+                f"- **Turns Graded:** `{n_ob}`",
+                f"- **Naturalness:** `{avg_nat:.2f}/5` | **Context Adaptation:** `{avg_adp:.2f}/5` | **Chip Usefulness:** `{avg_chp:.2f}/5` | **Numerical Fidelity:** `{avg_num:.2f}/5` | **Safety Pass:** `{ob_safe}`",
             ]
         )
 
@@ -1749,12 +2135,28 @@ async def run_all_evals(args: argparse.Namespace) -> tuple[dict[str, Any], list[
         timezone="Asia/Tokyo",
         ingest_alias_token=f"u_eval_gen_{run_tag}",
     )
-    all_user_ids = [user_a.id, user_b.id, user_er.id, user_al.id, user_l1.id, user_gen.id]
+    user_ob = User(
+        id=uuid.uuid4(),
+        email=f"eval.ob.{run_tag}@example.invalid",
+        display_name="Eval Onboarding User",
+        base_currency="JPY",
+        timezone="Asia/Tokyo",
+        ingest_alias_token=f"u_eval_ob_{run_tag}",
+    )
+    all_user_ids = [
+        user_a.id,
+        user_b.id,
+        user_er.id,
+        user_al.id,
+        user_l1.id,
+        user_gen.id,
+        user_ob.id,
+    ]
     cleanup_domains: list[str] = []
 
     try:
         async with db.admin_session() as session:
-            session.add_all([user_a, user_b, user_er, user_al, user_l1, user_gen])
+            session.add_all([user_a, user_b, user_er, user_al, user_l1, user_gen, user_ob])
 
         logger.info("Running Suite A: Layer 1 Real Anonymized Emails, Privacy Gate & CSVs...")
         l1_res = await run_suite_layer1_emails_and_statements(
@@ -1825,6 +2227,17 @@ async def run_all_evals(args: argparse.Namespace) -> tuple[dict[str, Any], list[
             eval_user=user_gen,
             mock_provider=provider if isinstance(provider, MockLLMProvider) else None,
         )
+
+        logger.info("Running Suite H: Conversational Onboarding Brain (14 VN-in-JP scenarios)...")
+        ob_res = await run_suite_onboarding_conversations(
+            db=db,
+            gateway=gateway,
+            settings=settings,
+            eval_user=user_ob,
+            mode=args.mode,
+            enable_judge=args.enable_judge,
+            live_subset=args.live_subset,
+        )
     finally:
         async with db.admin_session() as session:
             await session.execute(delete(User).where(User.id.in_(all_user_ids)))
@@ -1869,6 +2282,7 @@ async def run_all_evals(args: argparse.Namespace) -> tuple[dict[str, Any], list[
         "active_learning": al_res,
         "agent_security": sec_res,
         "generalization_e1_e7": gen_res,
+        "onboarding_agent": ob_res,
     }
     gates = evaluate_regression_gates(summary)
     return summary, gates

@@ -32,6 +32,7 @@ from app.llm.types import (
     LLMProviderProtocol,
     LLMUsage,
     ModelTier,
+    ToolCall,
 )
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,8 @@ class LiteLLMProvider:
         messages: list[dict[str, Any]],
         tier: ModelTier,
         response_schema: dict[str, Any] | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
         temperature: float = 0.0,
         request_timeout_seconds: int = 45,
         api_key: str | None = None,
@@ -129,11 +132,43 @@ class LiteLLMProvider:
             kwargs["api_base"] = resolved_base
         if response_schema is not None:
             kwargs["response_format"] = {"type": "json_object"}
+        elif tools:
+            kwargs["tools"] = tools
+            if tool_choice is not None:
+                kwargs["tool_choice"] = tool_choice
 
         raw = await litellm.acompletion(**kwargs)
         latency_ms = int((time.perf_counter() - start) * 1000)
 
-        content = str(raw.choices[0].message.content or "")
+        choice0 = raw.choices[0]
+        msg_obj = choice0.message
+        content = str(getattr(msg_obj, "content", None) or "")
+        raw_tcs = getattr(msg_obj, "tool_calls", None) or []
+        parsed_tcs: list[ToolCall] = []
+        for idx, tc in enumerate(raw_tcs):
+            fn = getattr(tc, "function", None)
+            if fn is None and isinstance(tc, dict):
+                fn = tc.get("function") or {}
+            tc_id = str(
+                getattr(tc, "id", None)
+                or (tc.get("id") if isinstance(tc, dict) else None)
+                or f"call_{idx}"
+            )
+            fn_name = str(
+                getattr(fn, "name", None) or (fn.get("name") if isinstance(fn, dict) else "")
+            )
+            fn_args = (
+                getattr(fn, "arguments", None) if not isinstance(fn, dict) else fn.get("arguments")
+            )
+            if isinstance(fn_args, dict):
+                args_str = json.dumps(fn_args, ensure_ascii=False)
+            else:
+                args_str = str(fn_args or "{}")
+            if fn_name:
+                parsed_tcs.append(ToolCall(id=tc_id, name=fn_name, arguments_json=args_str))
+
+        raw_finish = getattr(choice0, "finish_reason", None)
+        finish_reason = str(raw_finish).lower() if raw_finish is not None else None
         usage_obj = getattr(raw, "usage", None)
         prompt_tokens = int(getattr(usage_obj, "prompt_tokens", 0) or 0)
         completion_tokens = int(getattr(usage_obj, "completion_tokens", 0) or 0)
@@ -153,6 +188,8 @@ class LiteLLMProvider:
                 total_tokens=total_tokens,
                 estimated_cost_usd=cost,
             ),
+            finish_reason=finish_reason,
+            tool_calls=parsed_tcs,
         )
 
     async def embed(
@@ -249,20 +286,30 @@ class LLMGateway:
     def tracer(self) -> ObservabilityTracer:
         return self._tracer
 
-    def _model_chain_for_tier(self, tier: ModelTier, byok: BYOKConfig | None) -> list[str]:
+    def _model_chain_for_tier(
+        self,
+        tier: ModelTier,
+        byok: BYOKConfig | None,
+        model_override: str | None = None,
+    ) -> list[str]:
         if byok and byok.model_override:
             return [byok.model_override]
         if tier == ModelTier.TIER_1_MULTIMODAL:
-            return [
+            chain = [
                 self._settings.llm_tier1_model,
                 self._settings.llm_fallback_tier1_model,
             ]
-        if tier == ModelTier.TIER_2_REASONING:
-            return [
+        elif tier == ModelTier.TIER_2_REASONING:
+            chain = [
                 self._settings.llm_tier2_model,
                 self._settings.llm_fallback_tier2_model,
             ]
-        return [self._settings.llm_embedding_model]
+        else:
+            chain = [self._settings.llm_embedding_model]
+        if model_override and model_override.strip():
+            clean_ov = model_override.strip()
+            return list(dict.fromkeys([clean_ov, *chain]))
+        return chain
 
     async def complete(
         self,
@@ -270,13 +317,16 @@ class LLMGateway:
         messages: list[dict[str, Any]],
         tier: ModelTier = ModelTier.TIER_1_MULTIMODAL,
         response_schema: dict[str, Any] | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
         temperature: float = 0.0,
         byok: BYOKConfig | None = None,
+        model_override: str | None = None,
         span_name: str = "llm_completion",
         metadata: dict[str, Any] | None = None,
     ) -> LLMCompletionResult:
         """Execute an LLM completion with bounded exponential-backoff retry and model failover."""
-        models = self._model_chain_for_tier(tier, byok)
+        models = self._model_chain_for_tier(tier, byok, model_override=model_override)
         trace_id = self._tracer.new_trace_id()
         last_error: Exception | None = None
 
@@ -292,6 +342,8 @@ class LLMGateway:
                         messages=messages,
                         tier=tier,
                         response_schema=response_schema,
+                        tools=tools,
+                        tool_choice=tool_choice,
                         temperature=temperature,
                         request_timeout_seconds=self._settings.llm_request_timeout_seconds,
                         api_key=byok.api_key if byok else None,
@@ -355,6 +407,7 @@ class LLMGateway:
         tier: ModelTier = ModelTier.TIER_1_MULTIMODAL,
         temperature: float = 0.0,
         byok: BYOKConfig | None = None,
+        model_override: str | None = None,
         span_name: str = "llm_structured",
         metadata: dict[str, Any] | None = None,
     ) -> tuple[TModel, LLMCompletionResult]:
@@ -366,6 +419,7 @@ class LLMGateway:
             response_schema=schema,
             temperature=temperature,
             byok=byok,
+            model_override=model_override,
             span_name=span_name,
             metadata=metadata,
         )
@@ -393,6 +447,7 @@ class LLMGateway:
                 response_schema=schema,
                 temperature=0.0,
                 byok=byok,
+                model_override=model_override,
                 span_name=f"{span_name}_repair",
                 metadata=metadata,
             )
@@ -458,6 +513,15 @@ class LLMGateway:
         return {
             "type": "input_audio",
             "input_audio": {"data": encoded, "format": audio_format},
+        }
+
+    @staticmethod
+    def build_pdf_block(pdf_bytes: bytes) -> dict[str, Any]:
+        """Encode PDF bytes for native multimodal PDF extraction via LiteLLM."""
+        encoded = base64.b64encode(pdf_bytes).decode("ascii")
+        return {
+            "type": "file",
+            "file": {"file_data": f"data:application/pdf;base64,{encoded}"},
         }
 
 
