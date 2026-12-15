@@ -114,13 +114,16 @@ _BANK_CARD_DOMAIN_TOKENS: tuple[str, ...] = (
 
 # --- Axis 1: PaymentRail indicators ---
 _DIRECT_DEBIT_RE = re.compile(
-    r"(?:口座振替|自動振替|自振|引き落とし|引落|direct\s+debit|auto\s+debit|trích\s+nợ\s+tự\s+động)",
+    r"(?:口座振替|自動振替|自振|引き落とし|引落|direct\s+debit|auto\s+debit|"
+    r"trích\s+nợ\s+tự\s+động|trich\s+no\s+tu\s+dong)",
     re.IGNORECASE,
 )
 _BANK_TRANSFER_RE = re.compile(
     r"(?:振込|振替|ibft|napas|mbvcb|chuyển\s+khoản|chuyen\s+khoan|chuyển\s+tiền|chuyen\s+tien|"
     r"wire\s+transfer|swift|海外送金|外国送金|internal\s+transfer|self\s+transfer|口座間振替|"
-    r"remittance|\bremit\b)",
+    r"remittance|\bremit\b|card\s+repayment|"
+    r"thanh\s+toán\s+(?:dư\s+nợ\s+|sao\s+kê\s+)?thẻ|thanh\s+toan\s+(?:du\s+no\s+|sao\s+ke\s+)?the|"
+    r"trả\s+nợ\s+thẻ|tra\s+no\s+the)",
     re.IGNORECASE,
 )
 _CARD_DEBIT_RE = re.compile(
@@ -133,19 +136,23 @@ _WALLET_CHARGE_RE = re.compile(
     re.IGNORECASE,
 )
 _P2P_RAIL_RE = re.compile(
-    r"(?:money\s+received|money\s+sent|\bp2p\b|chia\s+tiền|chia\s+tien|split\s+bill|"
+    r"(?:money\s+received|money\s+sent|送った|受け取った|送る|受け取る|\bp2p\b|chia\s+tiền|chia\s+tien|split\s+bill|"
     r"chuyen\s+tien\s+qua\s+momo)",
     re.IGNORECASE,
 )
 
 # --- Axis 2: CounterpartyClass indicators ---
 _CARD_ISSUER_RE = re.compile(
-    r"(?:paypay\s*card|paypayカード|ペイペイカード|"
-    r"rakuten\s*card|楽天カード|ラクテンカード|"
-    r"smbc\s*card|三井住友カード|イオンカード|エポスカード|ビューカード|dカード|au\s*payカード|"
-    r"クレジット(?:カード)?|credit\s+card|card\s+repayment|card\s+payment|"
-    r"thanh\s+toán\s+thẻ|trả\s+nợ\s+thẻ|\bjcb\b|\bamex\b|\bdiners\b|\bvpass\b|"
-    r"オリコ|セゾンカード|ジャックス|カードサービス)",
+    r"(?:paypay\s*card|paypay\s*カ[ー\-−]ド|ペイペイ\s*カ[ー\-−]ド|"
+    r"rakuten\s*card|楽天カ[ー\-−]ド|ラクテンカ[ー\-−]ド|"
+    r"smbc\s*card|三井住友カ[ー\-−]ド|イオンカ[ー\-−]ド|エポスカ[ー\-−]ド|"
+    r"ビューカ[ー\-−]ド|dカ[ー\-−]ド|au\s*payカ[ー\-−]ド|"
+    r"クレジット(?:カ[ー\-−]ド)?|credit\s+card|card\s+repayment|card\s+payment|"
+    r"thanh\s+toán\s+(?:dư\s+nợ\s+|sao\s+kê\s+)?thẻ|thanh\s+toan\s+(?:du\s+no\s+|sao\s+ke\s+)?the|"
+    r"trả\s+nợ\s+thẻ|tra\s+no\s+the|thẻ\s+tín\s+dụng|the\s+tin\s+dung|"
+    r"trích\s+nợ\s+tự\s+động\s+thẻ|trich\s+no\s+tu\s+dong\s+the|"
+    r"\bjcb\b|\bamex\b|\bdiners\b|\bvpass\b|"
+    r"オリコ|セゾンカ[ー\-−]ド|ジャックス|カ[ー\-−]ドサ[ー\-−]ビ)",
     re.IGNORECASE,
 )
 
@@ -180,8 +187,8 @@ _INVESTMENT_SAVINGS_RE = re.compile(
 )
 
 _REMITTANCE_PROVIDER_RE = re.compile(
-    r"(?:\bwise\b|transferwise|\bsmiles\b|sbi\s*remit|sbiレミット|\bdcom\b|"
-    r"ディコミュニケーションズ|デイコミユニケーシヨンス|kyodai|キョウダイ|"
+    r"(?:\bwise\b|transferwise|ワイズ|\bsmiles\b|sbi\s*remit|sbiレミット|\bdcom\b|"
+    r"ディコミュニケ[ー\-−]ションズ|デイコミ[ユュ]ニケ[ー\-−]シ[ヨョ]ンス|kyodai|キョウダイ|"
     r"western\s+union|remitly|worldremit|海外送金|外国送金|kiều\s+hối|kieu\s+hoi|仕送り)",
     re.IGNORECASE,
 )
@@ -229,6 +236,14 @@ _P2P_MAX_THRESHOLDS: dict[str, Decimal] = {
     "VND": Decimal("5000000"),
     "USD": Decimal("200"),
     "EUR": Decimal("200"),
+}
+
+# P2P outflow 1-tap role-review threshold (above this, surface in ambiguous_role_merchants)
+_P2P_OUTFLOW_REVIEW_THRESHOLDS: dict[str, Decimal] = {
+    "JPY": Decimal("5000"),
+    "VND": Decimal("1000000"),
+    "USD": Decimal("50"),
+    "EUR": Decimal("50"),
 }
 
 _TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9\u3040-\u30ff\u4e00-\u9fff\u00c0-\u024f\u1e00-\u1eff]+")
@@ -371,7 +386,14 @@ def classify_rail_and_counterparty(
     rail: PaymentRail = "pos_purchase"
     if funding_rail == "wallet_charge" or _WALLET_CHARGE_RE.search(merch_blob):
         rail = "wallet_charge"
-    elif _P2P_RAIL_RE.search(merch_blob) or record_type in ("money received", "money sent"):
+    elif _P2P_RAIL_RE.search(merch_blob) or record_type in (
+        "money received",
+        "money sent",
+        "送った",
+        "受け取った",
+        "送る",
+        "受け取る",
+    ):
         rail = "p2p"
     elif _DIRECT_DEBIT_RE.search(merch_blob):
         rail = "direct_debit"
@@ -409,7 +431,7 @@ def classify_rail_and_counterparty(
     # 2c. Remittance Providers (Wise, Smiles, SBI Remit, DCOM)
     if _REMITTANCE_PROVIDER_RE.search(merch_blob):
         prov = "Remittance"
-        if "wise" in merch_low or "transferwise" in merch_low:
+        if "wise" in merch_low or "transferwise" in merch_low or "ワイズ" in merch_blob:
             prov = "Wise"
         elif (
             "dcom" in merch_low
@@ -429,7 +451,9 @@ def classify_rail_and_counterparty(
 
     # 2d. E-Wallet or IC Transit Top-Up target
     # Strip explicit `paypay card` / `ペイペイカード` before matching PayPay e-wallet!
-    merch_no_pp_card = re.sub(r"paypay\s*card|paypayカード|ペイペイカード", " ", merch_low)
+    merch_no_pp_card = re.sub(
+        r"paypay\s*card|paypay\s*カ[ー\-−]ド|ペイペイ\s*カ[ー\-−]ド", " ", merch_low
+    )
     for tok, w_name in _IC_TRANSIT_BRAND_TOKENS:
         if tok in merch_no_pp_card:
             return RailCounterpartyAnalysis(
@@ -652,6 +676,7 @@ def resolve_single_leg_semantics(
                 extra_metadata={
                     "payment_rail": analysis.rail,
                     "p2p_settlement": True,
+                    "p2p_direction": "inflow",
                 },
             )
         return ResolutionOutcome(
@@ -662,6 +687,37 @@ def resolve_single_leg_semantics(
             extra_metadata={
                 "payment_rail": analysis.rail,
                 "large_p2p_inflow": True,
+                "p2p_direction": "inflow",
+            },
+        )
+
+    # 5b. Symmetric P2P outflows (`Money Sent`, MoMo P2P sent -> transfer / p2p_settlement)
+    rec_low = str(meta.get("record_type") or "").strip().lower()
+    is_p2p_outflow = (
+        tx_type in ("expense", "transfer")
+        and analysis.rail == "p2p"
+        and rec_low not in ("money received", "受け取った", "受け取る")
+        and str(meta.get("p2p_direction") or "").lower() != "inflow"
+        and not _REMITTANCE_PROVIDER_RE.search(merch_blob)
+    )
+    if is_p2p_outflow:
+        review_thr = _P2P_OUTFLOW_REVIEW_THRESHOLDS.get(ccy, Decimal("50"))
+        needs_role_check = amount > review_thr
+        return ResolutionOutcome(
+            action="single_leg_transfer",
+            override_tx_type="transfer",
+            override_category_slug="p2p_settlement",
+            override_status="needs_review" if needs_role_check else "auto_confirmed",
+            confidence=0.72 if needs_role_check else 0.88,
+            reason=(
+                f"p2p_outflow_large_needs_role_review ({amount} {ccy} > {review_thr})"
+                if needs_role_check
+                else f"p2p_outflow_settlement ({amount} {ccy} <= {review_thr})"
+            ),
+            extra_metadata={
+                "payment_rail": "p2p",
+                "p2p_settlement": True,
+                "p2p_direction": "outflow",
             },
         )
 

@@ -24,15 +24,24 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import logging
+import math
 import re
 import unicodedata
 import uuid
+import zipfile
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+from lxml import etree
+from lxml import html as lxml_html
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import TabularSchemaSpecRecord
 from app.ingestion.schemas import (
     CsvSchemaSpec,
     ExtractedTransactionBatch,
@@ -44,6 +53,8 @@ from app.llm.gateway import LLMGateway
 from app.llm.types import BYOKConfig, ModelTier
 from app.privacy.gate import PrivacyGate
 from app.privacy.pii_scrubber import scrub_tabular_cell, scrub_text_pii
+
+logger = logging.getLogger(__name__)
 
 AccountTypeHint = Literal["bank", "credit_card", "e_wallet", "cash"]
 
@@ -374,6 +385,7 @@ class TabularLayout:
     data_rows: list[list[str]]
     footer_rows: list[list[str]]
     hints: TabularPreambleHints
+    data_row_page_numbers: list[int] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -416,11 +428,11 @@ def is_excel_filename_or_mime(
 
 
 def is_tabular_filename_or_mime(filename: str, mime_type: str | None = None) -> bool:
-    """Return True if filename or MIME indicates `.csv` or `.tsv`."""
+    """Return True if filename or MIME indicates `.csv`, `.tsv`, `.xlsx`, or `.xls`."""
     low = (filename or "").lower()
     mime = (mime_type or "").lower()
     if is_excel_filename_or_mime(filename, mime_type):
-        return False
+        return True
     return (
         low.endswith((".csv", ".tsv"))
         or "csv" in mime
@@ -460,13 +472,20 @@ def decode_tabular_bytes(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
-def has_corrupted_binary_payload(raw: bytes, filename: str = "") -> bool:
-    """Return True if bytes look like corrupted non-tabular binary (allowing UTF-16 CSV)."""
+def has_corrupted_binary_payload(
+    raw: bytes,
+    filename: str = "",
+    mime_type: str | None = None,
+) -> bool:
+    """Return True if bytes look like corrupted non-tabular binary (allowing UTF-16 CSV & valid
+    Excel)."""
     if not raw:
         return True
     # Valid UTF-16 with BOM or alternating ASCII-null pattern
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         return False
+    if is_excel_filename_or_mime(filename, mime_type, raw):
+        return not bool(read_excel_sheets(raw))
     if raw.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")):
         return True
     sample = raw[:1024]
@@ -512,15 +531,204 @@ def detect_csv_delimiter(text: str) -> str:
     return best_delim
 
 
+_EXCEL_COL_REF_RE = re.compile(r"^([A-Za-z]+)")
+
+
+def _col_ref_to_idx(ref: str) -> int | None:
+    m = _EXCEL_COL_REF_RE.match(ref or "")
+    if not m:
+        return None
+    idx = 0
+    for ch in m.group(1).upper():
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return idx - 1
+
+
+def _format_excel_cell(val: Any) -> str:
+    """Normalize calamine/OOXML cell values into exact string tokens without scientific notation."""
+    if val is None:
+        return ""
+    if isinstance(val, datetime):
+        if val.hour == 0 and val.minute == 0 and val.second == 0:
+            return val.strftime("%Y-%m-%d")
+        return val.strftime("%Y-%m-%d %H:%M:%S")
+    if isinstance(val, date):
+        return val.isoformat()
+    if isinstance(val, bool):
+        return str(val)
+    if isinstance(val, int):
+        return str(val)
+    if isinstance(val, float):
+        if not math.isfinite(val):
+            return ""
+        if val.is_integer():
+            return str(int(val))
+        try:
+            d = Decimal(str(val)).normalize()
+            return format(d, "f")
+        except InvalidOperation:
+            return str(val)
+    return str(val).strip()
+
+
+def _xpath_elements(node: etree._Element, expr: str) -> list[etree._Element]:
+    res = node.xpath(expr)
+    if not isinstance(res, list):
+        return []
+    return [el for el in res if isinstance(el, etree._Element)]
+
+
+def _read_ooxml_sparse_fallback(raw: bytes) -> dict[str, list[list[str]]]:
+    """Read minimal/non-standard OOXML `.xlsx` ZIPs (even without `[Content_Types].xml`).
+
+    Strictly honors Excel cell column refs (`r="E5"`) so empty Debit/Credit columns
+    never shift subsequent Running Balance columns.
+    """
+    if not raw.startswith(b"PK\x03\x04"):
+        return {}
+    sheets: dict[str, list[list[str]]] = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            names = set(zf.namelist())
+            strings: list[str] = []
+            if "xl/sharedStrings.xml" in names:
+                ss_root = etree.fromstring(zf.read("xl/sharedStrings.xml"))
+                strings = [
+                    "".join(str(t) for t in si.itertext())
+                    for si in _xpath_elements(ss_root, '//*[local-name()="si"]')
+                ]
+            sheet_files = sorted(
+                n for n in names if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
+            )
+            for sf in sheet_files:
+                sh_root = etree.fromstring(zf.read(sf))
+                rows: list[list[str]] = []
+                for row_el in _xpath_elements(sh_root, '//*[local-name()="row"]'):
+                    cell_map: dict[int, str] = {}
+                    next_col = 0
+                    for c_el in _xpath_elements(row_el, './*[local-name()="c"]'):
+                        ref_idx = _col_ref_to_idx(str(c_el.attrib.get("r", "")))
+                        col_idx = ref_idx if ref_idx is not None else next_col
+                        next_col = col_idx + 1
+                        cell_t = str(c_el.attrib.get("t", ""))
+                        v_nodes = c_el.xpath('./*[local-name()="v"]/text()')
+                        if isinstance(v_nodes, list) and v_nodes:
+                            val = str(v_nodes[0])
+                        else:
+                            val = "".join(str(t) for t in c_el.itertext())
+                        if cell_t == "s" and val.isdigit() and int(val) < len(strings):
+                            val = strings[int(val)]
+                        cell_map[col_idx] = val.strip()
+                    if cell_map:
+                        width = max(cell_map.keys()) + 1
+                        row_vals = [cell_map.get(i, "") for i in range(width)]
+                        if any(row_vals):
+                            rows.append(row_vals)
+                if rows:
+                    sheets[sf] = rows
+    except Exception:
+        return {}
+    return sheets
+
+
+def _read_html_xls_fallback(raw: bytes) -> dict[str, list[list[str]]]:
+    """Read Vietnamese bank HTML-disguised `.xls` exports via `lxml` in RAM."""
+    head = raw[:2048].lstrip().lower()
+    if not any(tok in head for tok in (b"<html", b"<table", b"<tr", b"<!doctype", b"<meta")):
+        return {}
+    try:
+        decoded = decode_tabular_bytes(raw)
+        doc = lxml_html.fromstring(decoded)
+        rows: list[list[str]] = []
+        for tr in _xpath_elements(doc, "//tr"):
+            cells = [
+                re.sub(r"\s+", " ", "".join(str(t) for t in td.itertext())).strip()
+                for td in _xpath_elements(tr, "./th|./td")
+            ]
+            if any(cells):
+                rows.append(cells)
+        return {"html_table": rows} if rows else {}
+    except Exception:
+        return {}
+
+
+def read_excel_sheets(file_bytes: bytes) -> dict[str, list[list[str]]]:
+    """3-Tier In-RAM Excel reader: `python-calamine` -> sparse OOXML -> HTML-`.xls`."""
+    if not file_bytes:
+        return {}
+
+    # Tier 1: python-calamine (Rust-backed .xlsx / .xls / .xlsb / .ods, zero macros)
+    try:
+        from python_calamine import CalamineWorkbook
+
+        wb = CalamineWorkbook.from_filelike(io.BytesIO(file_bytes))
+        sheets: dict[str, list[list[str]]] = {}
+        for sheet_name in wb.sheet_names:
+            raw_rows = wb.get_sheet_by_name(sheet_name).to_python()
+            norm_rows = [
+                [_format_excel_cell(c) for c in row]
+                for row in raw_rows
+                if any(_format_excel_cell(c) for c in row)
+            ]
+            if norm_rows:
+                sheets[sheet_name] = norm_rows
+        if sheets:
+            return sheets
+    except Exception as exc:
+        logger.debug("python-calamine fallback triggered: %s", type(exc).__name__)
+
+    # Tier 2: Sparse-column OOXML fallback (handles `.xlsx` omitting `[Content_Types].xml`)
+    ooxml_sheets = _read_ooxml_sparse_fallback(file_bytes)
+    if ooxml_sheets:
+        return ooxml_sheets
+
+    # Tier 3: VN bank HTML-disguised `.xls` export
+    return _read_html_xls_fallback(file_bytes)
+
+
+def select_primary_statement_sheet(sheets: dict[str, list[list[str]]]) -> list[list[str]]:
+    """Select the workbook sheet with highest transaction-table density (skips cover/guide tabs)."""
+    if not sheets:
+        return []
+    if len(sheets) == 1:
+        return next(iter(sheets.values()))
+
+    best_rows: list[list[str]] = []
+    best_score = -1.0
+    for rows in sheets.values():
+        if len(rows) < 2:
+            continue
+        header_best = max((_score_header_candidate(r) for r in rows[:30]), default=-10.0)
+        tx_like_rows = 0
+        for r in rows[:150]:
+            has_dt = any(_parse_date_cell(c)[0] is not None for c in r if c.strip())
+            has_amt = any(
+                _parse_decimal_cell(c) is not None and any(ch.isdigit() for ch in c)
+                for c in r
+                if c.strip()
+            )
+            if has_dt and has_amt:
+                tx_like_rows += 1
+        score = header_best * 2.0 + tx_like_rows * 3.0 + min(len(rows), 200) * 0.05
+        if score > best_score:
+            best_score = score
+            best_rows = rows
+    return best_rows or next(iter(sheets.values()))
+
+
 def read_tabular_rows(
     file_bytes: bytes,
     *,
     filename: str = "",
     mime_type: str | None = None,
 ) -> list[list[str]]:
-    """Read raw rows in RAM strictly from `.csv` / `.tsv` bytes (Excel rejected)."""
-    if not file_bytes or is_excel_filename_or_mime(filename, mime_type, file_bytes):
+    """Read raw rows in RAM from `.csv`, `.tsv`, `.xlsx`, or `.xls` bytes."""
+    if not file_bytes:
         return []
+
+    if is_excel_filename_or_mime(filename, mime_type, file_bytes):
+        sheets = read_excel_sheets(file_bytes)
+        return select_primary_statement_sheet(sheets)
 
     decoded = decode_tabular_bytes(file_bytes)
     delim = detect_csv_delimiter(decoded)
@@ -705,15 +913,20 @@ def _score_header_candidate(row: list[str]) -> float:
     if len(non_empty) < 3:
         return -10.0
 
-    # Penalize rows that already look like transaction data (contain parsed dates or large numbers)
+    # Penalize rows that already look like transaction data (contain parsed dates or pure numbers)
     date_like = 0
     num_like = 0
     for cell in non_empty:
         dt, _ = _parse_date_cell(cell)
         if dt is not None:
             date_like += 1
-        elif _parse_decimal_cell(cell) is not None and any(ch.isdigit() for ch in cell):
-            num_like += 1
+        else:
+            norm_c = unicodedata.normalize("NFKC", cell).strip()
+            if (
+                re.fullmatch(r"[+-]?[¥￥₫$€£]?\s*[\d,]+(?:\.\d+)?\s*(?:円|đ|₫)?", norm_c)
+                and _parse_decimal_cell(norm_c) is not None
+            ):
+                num_like += 1
     if date_like >= 1 or num_like >= 2:
         return -5.0
 
@@ -831,10 +1044,28 @@ def _extract_preamble_hints(
 class TabularLayoutDetector:
     """Separates raw rows into preamble, header, data, and footer in RAM before PII scrubbing."""
 
-    def detect(self, rows: list[list[str]], *, filename: str = "") -> TabularLayout | None:
-        non_empty_rows = [r for r in rows if any(c.strip() for c in r)]
-        if len(non_empty_rows) < 2:
+    def detect(
+        self,
+        rows: list[list[str]],
+        *,
+        filename: str = "",
+        row_page_numbers: list[int] | None = None,
+        require_non_data_header: bool = False,
+    ) -> TabularLayout | None:
+        paired: list[tuple[list[str], int]] = []
+        for idx, r in enumerate(rows):
+            if any(c.strip() for c in r):
+                p_num = (
+                    row_page_numbers[idx]
+                    if row_page_numbers is not None and idx < len(row_page_numbers)
+                    else 1
+                )
+                paired.append((r, p_num))
+        if len(paired) < 2:
             return None
+
+        non_empty_rows = [r for r, _ in paired]
+        non_empty_pages = [p for _, p in paired]
 
         scan_limit = min(30, len(non_empty_rows) - 1)
         best_idx = 0
@@ -853,15 +1084,22 @@ class TabularLayoutDetector:
         # If no row looked like a header (e.g. cryptic column names `ColA, ColB, ColC, ColD`),
         # pick the first row with >= 3 non-empty cells that doesn't parse as a data row
         if best_score < 2.0:
+            found_fallback = False
             for idx in range(scan_limit):
                 r = non_empty_rows[idx]
-                if len([c for c in r if c.strip()]) >= 3:
+                if len([c for c in r if c.strip()]) >= 3 and (
+                    not require_non_data_header or _score_header_candidate(r) >= 0.0
+                ):
                     best_idx = idx
+                    found_fallback = True
                     break
+            if require_non_data_header and not found_fallback:
+                return None
 
         preamble_rows = non_empty_rows[:best_idx]
         header_row = non_empty_rows[best_idx]
         body_rows = non_empty_rows[best_idx + 1 :]
+        body_pages = non_empty_pages[best_idx + 1 :]
 
         # Identify rough date column index to avoid misclassifying real data rows as footers
         date_col_hint = _match_first_header(header_row, _DATE_HEADER_TOKENS)
@@ -879,13 +1117,15 @@ class TabularLayoutDetector:
         # Also filter any mid-table repeated header rows or summary lines
         header_sig = [_norm_header(c) for c in header_row]
         data_rows: list[list[str]] = []
-        for r in body_rows[:end_idx]:
+        data_row_pages: list[int] = []
+        for r, p_num in zip(body_rows[:end_idx], body_pages[:end_idx], strict=True):
             if [_norm_header(c) for c in r[: len(header_sig)]] == header_sig:
                 continue
             if _is_footer_or_summary_row(r, date_col_hint=date_col_hint):
                 footer_rows.append(r)
                 continue
             data_rows.append(r)
+            data_row_pages.append(p_num)
 
         hints = _extract_preamble_hints(preamble_rows, footer_rows, filename=filename)
         return TabularLayout(
@@ -894,6 +1134,7 @@ class TabularLayoutDetector:
             data_rows=data_rows,
             footer_rows=footer_rows,
             hints=hints,
+            data_row_page_numbers=data_row_pages,
         )
 
 
@@ -1280,6 +1521,68 @@ def _try_multilingual_scorer(
     )
 
 
+async def _load_persisted_schema(
+    db_session: AsyncSession | None,
+    header_hash: str,
+) -> CsvSchemaSpec | None:
+    if db_session is None:
+        return None
+    try:
+        rec = (
+            await db_session.execute(
+                select(TabularSchemaSpecRecord).where(
+                    TabularSchemaSpecRecord.header_hash == header_hash
+                )
+            )
+        ).scalar_one_or_none()
+        if rec is None:
+            return None
+        spec = CsvSchemaSpec.model_validate(rec.schema_spec_json)
+        rec.hit_count = int(rec.hit_count or 0) + 1
+        await db_session.flush()
+        return spec
+    except Exception as exc:
+        logger.debug("Persisted tabular schema lookup skipped: %s", type(exc).__name__)
+        return None
+
+
+async def _persist_resolved_schema(
+    db_session: AsyncSession | None,
+    spec: CsvSchemaSpec,
+) -> None:
+    """Persist strictly PII-free column-mapping `CsvSchemaSpec` into `tabular_schema_specs`."""
+    if db_session is None or not spec.header_hash:
+        return
+    try:
+        # Strictly zero PII: persist only structural column indices and generic flags
+        safe_spec = spec.model_copy(update={"institution_hint": None})
+        spec_json = safe_spec.model_dump(mode="json")
+        existing = (
+            await db_session.execute(
+                select(TabularSchemaSpecRecord).where(
+                    TabularSchemaSpecRecord.header_hash == spec.header_hash
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            existing.schema_spec_json = spec_json
+            existing.profile_source = spec.profile_name[:32]
+            existing.hit_count = int(existing.hit_count or 0) + 1
+        else:
+            db_session.add(
+                TabularSchemaSpecRecord(
+                    header_hash=spec.header_hash,
+                    profile_source=spec.profile_name[:32],
+                    schema_spec_json=spec_json,
+                    hit_count=1,
+                    verified_pass_count=0,
+                )
+            )
+        await db_session.flush()
+    except Exception as exc:
+        logger.debug("Persisted tabular schema save skipped: %s", type(exc).__name__)
+
+
 async def resolve_csv_schema_spec(
     *,
     layout: TabularLayout,
@@ -1287,8 +1590,9 @@ async def resolve_csv_schema_spec(
     privacy_gate: PrivacyGate,
     currency_hint: str | None = None,
     byok: BYOKConfig | None = None,
+    db_session: AsyncSession | None = None,
 ) -> tuple[CsvSchemaSpec | None, Decimal, Literal["template", "llm"]]:
-    """Resolve `CsvSchemaSpec` once per file: Tier 0a -> Tier 0b -> Cache -> 1-Shot LLM."""
+    """Resolve `CsvSchemaSpec` once/file: Tier 0a -> Tier 0b -> Memory/DB Cache -> 1-Shot LLM."""
     h_hash = _header_hash(layout.header_row)
 
     # 1. Tier 0a Declarative Profiles ($0)
@@ -1307,10 +1611,18 @@ async def resolve_csv_schema_spec(
     if spec is not None:
         return spec, Decimal("0.000000"), "template"
 
-    # 3. Cached 1-shot LLM spec by `header_hash` ($0)
+    # 3a. In-memory cache ($0)
     cached = _CSV_SCHEMA_CACHE.get(h_hash)
     if cached is not None:
         return cached, Decimal("0.000000"), "template"
+
+    # 3b. Persisted PostgreSQL `tabular_schema_specs` cache ($0 across restarts/workers)
+    persisted = await _load_persisted_schema(db_session, h_hash)
+    if persisted is not None:
+        if layout.hints.institution and not persisted.institution_hint:
+            persisted = persisted.model_copy(update={"institution_hint": layout.hints.institution})
+        _CSV_SCHEMA_CACHE[h_hash] = persisted
+        return persisted, Decimal("0.000000"), "template"
 
     # 4. Tier 1 Fallback: MAX 1 LLM call sending ONLY cell-scrubbed header + 3 sample rows
     sample_rows = layout.data_rows[:3]
@@ -1380,6 +1692,7 @@ async def resolve_csv_schema_spec(
         return None, res.usage.estimated_cost_usd, "llm"
 
     _CSV_SCHEMA_CACHE[h_hash] = llm_spec
+    await _persist_resolved_schema(db_session, llm_spec)
     return llm_spec, res.usage.estimated_cost_usd, "llm"
 
 
@@ -1525,6 +1838,7 @@ def execute_tabular_row_engine(
     layout: TabularLayout,
     spec: CsvSchemaSpec,
     currency_hint: str | None = None,
+    route_tag: str | None = None,
 ) -> tuple[list[ExtractedTransactionItem], Decimal | None, int, int]:
     """Run deterministic `Decimal` parsing with cell-isolated PII scrubbing across ALL rows.
 
@@ -1649,11 +1963,19 @@ def execute_tabular_row_engine(
             merchant = " ".join(fallback_parts).strip() or "Transaction"
 
         # 8. Refine tx_type, category_hint & metadata from record type + bank interest/cashback
+        row_page_num = (
+            layout.data_row_page_numbers[row_num - 1]
+            if (row_num - 1) < len(layout.data_row_page_numbers)
+            else 1
+        )
         item_meta: dict[str, Any] = {
             "source_batch_id": source_batch_id,
             "intra_batch_ordinal": row_num - 1,
+            "page_number": row_page_num,
             "tabular_profile": spec.profile_name,
         }
+        if route_tag:
+            item_meta["pdf_extraction_route"] = route_tag
         if not has_time:
             item_meta["time_estimated"] = True
         if tx_type_raw and tx_type_raw not in ("-", "—"):
@@ -1691,10 +2013,17 @@ def execute_tabular_row_engine(
             cat_hint = "refund_cashback"
             cat_hint_source = "deterministic_rule"
             item_meta["refund_subtype"] = "card_cashback"
-        elif "money sent" in tx_type_low:
-            tx_type = "expense"
+        elif any(tok in tx_type_low for tok in ("money sent", "送った", "送る", "送金")):
+            tx_type = "transfer"
             cat_hint = "p2p_settlement"
             cat_hint_source = "tabular_rule"
+            item_meta["p2p_settlement"] = True
+            item_meta["p2p_direction"] = "outflow"
+        elif any(
+            tok in tx_type_low for tok in ("money received", "受け取った", "受け取る", "受取")
+        ):
+            item_meta["p2p_settlement"] = True
+            item_meta["p2p_direction"] = "inflow"
 
         # 9. Instrument Attribution for `Method` / `支払方法`
         account_hint: str | None = spec.institution_hint or layout.hints.institution
@@ -1755,51 +2084,27 @@ def execute_tabular_row_engine(
     return items, ending_balance, total_pii, skipped_points
 
 
-async def parse_tabular_statement(
+async def parse_tabular_rows(
     *,
-    file_bytes: bytes,
+    rows: list[list[str]],
     filename: str,
-    mime_type: str | None = None,
+    row_page_numbers: list[int] | None = None,
+    require_non_data_header: bool = False,
+    route_tag: str | None = None,
     currency_hint: str | None = None,
     gateway: LLMGateway,
     privacy_gate: PrivacyGate,
     byok: BYOKConfig | None = None,
+    db_session: AsyncSession | None = None,
 ) -> TabularParseResult:
-    """Parse `.csv` / `.tsv` with cell-isolated privacy & 1-shot schema resolution."""
-    if is_excel_filename_or_mime(filename, mime_type, file_bytes):
-        return TabularParseResult(
-            batch=ExtractedTransactionBatch(
-                items=[],
-                source_channel="csv_pdf",
-                extraction_notes="excel_unsupported_use_csv_or_pdf",
-                is_financial_document=False,
-            ),
-            schema=None,
-            hints=TabularPreambleHints(),
-            ending_balance=None,
-            estimated_cost_usd=Decimal("0.000000"),
-            extraction_tier="template",
-            pii_redactions=0,
-        )
-    if has_corrupted_binary_payload(file_bytes, filename=filename):
-        return TabularParseResult(
-            batch=ExtractedTransactionBatch(
-                items=[],
-                source_channel="csv_pdf",
-                extraction_notes="corrupted_tabular_binary",
-                is_financial_document=False,
-            ),
-            schema=None,
-            hints=TabularPreambleHints(),
-            ending_balance=None,
-            estimated_cost_usd=Decimal("0.000000"),
-            extraction_tier="template",
-            pii_redactions=0,
-        )
-
-    rows = read_tabular_rows(file_bytes, filename=filename, mime_type=mime_type)
+    """Parse pre-extracted table rows (CSV/Excel/Clean-Text PDF grid) via Decimal Row Engine."""
     detector = TabularLayoutDetector()
-    layout = detector.detect(rows, filename=filename)
+    layout = detector.detect(
+        rows,
+        filename=filename,
+        row_page_numbers=row_page_numbers,
+        require_non_data_header=require_non_data_header,
+    )
     if layout is None or not layout.data_rows:
         return TabularParseResult(
             batch=ExtractedTransactionBatch(
@@ -1822,6 +2127,7 @@ async def parse_tabular_statement(
         privacy_gate=privacy_gate,
         currency_hint=currency_hint,
         byok=byok,
+        db_session=db_session,
     )
     if spec is None:
         return TabularParseResult(
@@ -1843,6 +2149,7 @@ async def parse_tabular_statement(
         layout=layout,
         spec=spec,
         currency_hint=currency_hint,
+        route_tag=route_tag,
     )
     return TabularParseResult(
         batch=ExtractedTransactionBatch(
@@ -1858,6 +2165,46 @@ async def parse_tabular_statement(
         extraction_tier=tier,
         pii_redactions=total_pii,
         skipped_points_rows=skipped_pts,
+    )
+
+
+async def parse_tabular_statement(
+    *,
+    file_bytes: bytes,
+    filename: str,
+    mime_type: str | None = None,
+    currency_hint: str | None = None,
+    gateway: LLMGateway,
+    privacy_gate: PrivacyGate,
+    byok: BYOKConfig | None = None,
+    db_session: AsyncSession | None = None,
+) -> TabularParseResult:
+    """Parse `.csv`/`.tsv`/`.xlsx`/`.xls` with cell-isolated privacy & persisted 1-shot schema."""
+    if has_corrupted_binary_payload(file_bytes, filename=filename, mime_type=mime_type):
+        return TabularParseResult(
+            batch=ExtractedTransactionBatch(
+                items=[],
+                source_channel="csv_pdf",
+                extraction_notes="corrupted_tabular_binary",
+                is_financial_document=False,
+            ),
+            schema=None,
+            hints=TabularPreambleHints(),
+            ending_balance=None,
+            estimated_cost_usd=Decimal("0.000000"),
+            extraction_tier="template",
+            pii_redactions=0,
+        )
+
+    rows = read_tabular_rows(file_bytes, filename=filename, mime_type=mime_type)
+    return await parse_tabular_rows(
+        rows=rows,
+        filename=filename,
+        currency_hint=currency_hint,
+        gateway=gateway,
+        privacy_gate=privacy_gate,
+        byok=byok,
+        db_session=db_session,
     )
 
 

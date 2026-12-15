@@ -37,9 +37,10 @@ from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager, get_db_manager
 from app.core.security import extract_ingest_alias, verify_webhook_signature
 from app.db.models import IngestJob
+from app.ingestion.intake_router import classify_attachment_kind
 from app.ingestion.schemas import IngestResult, SourceChannel
 from app.ingestion.service import IngestionService
-from app.ingestion.tabular import is_excel_filename_or_mime
+from app.ingestion.tabular import has_corrupted_binary_payload, is_excel_filename_or_mime
 from app.llm.gateway import LLMGateway, get_llm_gateway
 from app.privacy.pii_scrubber import scrub_text_pii
 
@@ -328,69 +329,59 @@ async def ingest_statement(
     x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
     authorization: Annotated[str | None, Header(alias="Authorization")] = None,
     currency_hint: Annotated[str | None, Form()] = None,
+    pdf_password: Annotated[str | None, Form()] = None,
     settings: Settings = Depends(get_settings),  # noqa: B008
     service: IngestionService = Depends(get_ingestion_service),  # noqa: B008
 ) -> IngestResult:
-    """Import CSV or PDF bank statement with PII scrubbing, chunking, and idempotent dedup."""
+    """Import CSV/TSV/XLSX/XLS/PDF statement with PII scrubbing, verification, and dedup."""
     resolved_uid = _resolve_user_uuid(user_id, x_user_id, authorization, settings)
     filename = file.filename or "statement.csv"
-    lower_name = filename.lower()
     mime_type = (file.content_type or "").lower()
 
-    if is_excel_filename_or_mime(filename, mime_type):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=(
-                "Tệp Excel (.xlsx / .xls) không được hỗ trợ. "
-                "Vui lòng lưu hoặc xuất sao kê sang định dạng .csv hoặc .pdf rồi tải lên lại."
-            ),
-        )
-
-    is_supported = (
-        lower_name.endswith((".csv", ".tsv", ".pdf"))
-        or "csv" in mime_type
-        or "pdf" in mime_type
-        or mime_type in ("text/plain", "text/tab-separated-values")
-    )
-    if not is_supported:
+    if classify_attachment_kind(filename, mime_type) != "statement":
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Only CSV and PDF statements are supported",
+            detail="Only CSV, TSV, Excel (.xlsx/.xls), and PDF statements are supported",
         )
 
     file_bytes = await file.read()
-    if not file_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Uploaded statement file is empty",
-        )
-    if is_excel_filename_or_mime(filename, mime_type, file_bytes):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=(
-                "Tệp Excel (.xlsx / .xls) không được hỗ trợ. "
-                "Vui lòng lưu hoặc xuất sao kê sang định dạng .csv hoặc .pdf rồi tải lên lại."
-            ),
-        )
-    if len(file_bytes) > MAX_STATEMENT_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="Statement file exceeds 20 MB limit",
-        )
-
     try:
+        if not file_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Uploaded statement file is empty",
+            )
+        if len(file_bytes) > MAX_STATEMENT_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Statement file exceeds 20 MB limit",
+            )
+        if is_excel_filename_or_mime(
+            filename, mime_type, file_bytes
+        ) and has_corrupted_binary_payload(file_bytes, filename=filename, mime_type=mime_type):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    "Uploaded Excel file appears corrupted or unreadable. Please re-export as "
+                    ".xlsx or .csv."
+                ),
+            )
         return await service.ingest_statement(
             user_id=resolved_uid,
             file_bytes=file_bytes,
             filename=filename,
             mime_type=file.content_type,
             currency_hint=currency_hint,
+            pdf_password=pdf_password,
         )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
+    finally:
+        del file_bytes
+        pdf_password = None
 
 
 @router.get("/jobs", response_model=list[IngestJobSummary])

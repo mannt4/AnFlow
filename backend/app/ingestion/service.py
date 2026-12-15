@@ -5,12 +5,15 @@ from __future__ import annotations
 import hashlib
 import time
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager, get_db_manager
@@ -28,6 +31,7 @@ from app.ingestion.schemas import (
 )
 from app.ingestion.template_lifecycle import TemplateLifecycleManager
 from app.ingestion.template_synthesizer import TemplateSynthesizer
+from app.intelligence.brand_lexicon import lookup_canonical_brand
 from app.intelligence.memory import (
     ActiveLearningCategorizer,
     BatchClassifyRequest,
@@ -261,7 +265,8 @@ class IngestionService:
         if channel == "batch_screenshot":
             raise ValueError(
                 "Ảnh chụp danh sách lịch sử không còn được hỗ trợ. Vui lòng xuất file sao kê "
-                "CSV hoặc PDF từ ứng dụng ngân hàng/ví (PayPay, MUFG, SMBC, Rakuten...) rồi tải lên."
+                "CSV hoặc PDF từ ứng dụng ngân hàng/ví (PayPay, MUFG, SMBC, Rakuten...) rồi tải "
+                "lên."
             )
 
         start = time.perf_counter()
@@ -363,15 +368,26 @@ class IngestionService:
         filename: str,
         mime_type: str | None = None,
         currency_hint: str | None = None,
+        pdf_password: str | None = None,
     ) -> IngestResult:
-        """Process a CSV or PDF bank statement with chunking, Pillar 2 dedup & Pillar 3 memory."""
+        """Process CSV/TSV/XLSX/XLS/PDF statements with verification, Pillar 2 & Pillar 3."""
         start = time.perf_counter()
-        batch, cost, tier = await self._extractor.extract_from_statement(
-            file_bytes=file_bytes,
-            filename=filename,
-            mime_type=mime_type,
-            currency_hint=currency_hint,
-        )
+        async with self._db.tenant_session(user_id) as schema_sess:
+            doc_res = await self._extractor.extract_statement_document(
+                file_bytes=file_bytes,
+                filename=filename,
+                mime_type=mime_type,
+                currency_hint=currency_hint,
+                pdf_password=pdf_password,
+                db_session=schema_sess,
+            )
+        if doc_res.requires_password:
+            raise ValueError(
+                "Invalid PDF password."
+                if doc_res.password_error
+                else "Password-protected PDF requires a password to unlock in RAM."
+            )
+        batch, cost, tier = doc_res.batch, doc_res.total_cost_usd, doc_res.extraction_tier
         latency_ms = int((time.perf_counter() - start) * 1000)
         telemetry = ExtractionTelemetry(
             extraction_tier="template" if tier == "template" else "llm",
@@ -383,7 +399,11 @@ class IngestionService:
             channel="csv_pdf",
             batch=batch,
             telemetry=telemetry,
-            extra_metadata={"statement_filename": filename[:120]},
+            extra_metadata={
+                "statement_filename": filename[:120],
+                "reconciliation_gate": doc_res.reconciliation.gate,
+                "privacy_mode": doc_res.privacy_mode,
+            },
         )
 
     async def ingest_staged_onboarding_items(
@@ -425,11 +445,7 @@ class IngestionService:
         if tx_ids:
             async with self._db.tenant_session(user_id) as session:
                 tx_rows = list(
-                    (
-                        await session.execute(
-                            select(Transaction).where(Transaction.id.in_(tx_ids))
-                        )
-                    )
+                    (await session.execute(select(Transaction).where(Transaction.id.in_(tx_ids))))
                     .scalars()
                     .all()
                 )
@@ -461,11 +477,12 @@ class IngestionService:
         extra_idempotency_seed: str | None = None,
         sender_domain: str | None = None,
         extra_metadata: dict[str, Any] | None = None,
+        existing_session: AsyncSession | None = None,
     ) -> IngestResult:
         created_summaries: list[PersistedTransactionSummary] = []
         skipped_duplicates = 0
 
-        async with self._db.tenant_session(user_id) as session:
+        async with _resolve_tenant_session(self._db, user_id, existing_session) as session:
             user_row = (
                 await session.execute(select(User).where(User.id == user_id))
             ).scalar_one_or_none()
@@ -567,9 +584,11 @@ class IngestionService:
                     pending_pairs=pending_pairs,
                     preloaded_accounts=preloaded_accounts,
                 )
-                user_transit_mode = str(
-                    (user_row.settings_json or {}).get("transit_ic_mode") or ""
-                ).lower() if user_row is not None else ""
+                user_transit_mode = (
+                    str((user_row.settings_json or {}).get("transit_ic_mode") or "").lower()
+                    if user_row is not None
+                    else ""
+                )
                 has_itemized_transit_in_batch = any(
                     any(
                         tok in (it.account_hint or "").lower()
@@ -668,6 +687,11 @@ class IngestionService:
                     if res_outcome.extra_metadata:
                         tx_meta.update(res_outcome.extra_metadata)
 
+                    lex_canon = lookup_canonical_brand(
+                        merchant_norm or merchant_sanitized,
+                        currency=item.currency,
+                        tx_type=effective_tx_type,
+                    )
                     tx = Transaction(
                         id=uuid.uuid4(),
                         user_id=user_id,
@@ -680,6 +704,7 @@ class IngestionService:
                         occurred_at=item.occurred_at,
                         merchant_raw_sanitized=merchant_sanitized,
                         merchant_normalized=merchant_norm,
+                        canonical_brand=lex_canon.canonical_brand if lex_canon else None,
                         category_id=None,
                         transfer_group_id=res_outcome.transfer_group_id,
                         primary_tx_id=res_outcome.primary_tx_id,
@@ -899,6 +924,20 @@ class IngestionService:
             transactions_skipped_duplicate=skipped_duplicates,
             transactions=created_summaries,
         )
+
+
+@asynccontextmanager
+async def _resolve_tenant_session(
+    db: DatabaseManager,
+    user_id: uuid.UUID,
+    existing_session: AsyncSession | None,
+) -> AsyncIterator[AsyncSession]:
+    """Reuse an active RLS tenant session when provided, else open a fresh one."""
+    if existing_session is not None:
+        yield existing_session
+    else:
+        async with db.tenant_session(user_id) as session:
+            yield session
 
 
 @dataclass

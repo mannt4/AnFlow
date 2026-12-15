@@ -124,6 +124,171 @@ class ExtractedTransactionBatch(BaseModel):
     is_financial_document: bool = True
 
 
+PageExtractionRoute = Literal[
+    "clean_text_tabular",
+    "clean_text_freeform",
+    "visual_multimodal",
+]
+ReconciliationMode = Literal[
+    "running_balance_chain",
+    "period_total",
+    "structural_sanity",
+]
+ReconciliationGate = Literal["green", "amber", "red"]
+PrivacyMode = Literal["local_scrubbed_only", "visual_redacted_zdr"]
+
+
+class PageHealthReport(BaseModel):
+    """Local ($0) health diagnostic for a single PDF page before routing."""
+
+    page_index: int = Field(ge=0)
+    route: PageExtractionRoute
+    text_char_count: int = Field(default=0, ge=0)
+    cid_corruption_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    visual_coverage_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    column_geometry_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    reason: str = ""
+
+
+class ReconciliationReport(BaseModel):
+    """Deterministic Python `Decimal` accounting audit produced by `StatementVerifier` ($0)."""
+
+    mode: ReconciliationMode = "structural_sanity"
+    gate: ReconciliationGate = "green"
+    auto_healed_pages: list[int] = Field(default_factory=list)
+    checked_rows: int = Field(default=0, ge=0)
+    mismatched_rows: int = Field(default=0, ge=0)
+    opening_balance: Decimal | None = None
+    ending_balance: Decimal | None = None
+    expected_delta: Decimal | None = None
+    actual_delta: Decimal | None = None
+    discrepancy_amount: Decimal | None = None
+    suspect_pages: list[int] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+
+class ExtractedStatementRow(BaseModel):
+    """Extended statement-page row emitted by visual/text PDF extraction with optional balance."""
+
+    tx_type: TxType = "expense"
+    amount: Decimal = Field(gt=Decimal("0"))
+    currency: str = Field(min_length=3, max_length=3)
+    occurred_at: datetime
+    merchant: str = Field(min_length=1, max_length=255)
+    merchant_normalized: str | None = Field(default=None, max_length=255)
+    account_hint: str | None = Field(default=None, max_length=120)
+    category_hint: str | None = Field(default=None, max_length=64)
+    confidence: float = Field(default=0.90, ge=0.0, le=1.0)
+    note: str | None = Field(default=None, max_length=500)
+    running_balance: Decimal | None = None
+    page_number: int | None = Field(default=None, ge=1)
+    row_index_on_page: int | None = Field(default=None, ge=0)
+
+    @field_validator("amount", "running_balance", mode="before")
+    @classmethod
+    def _coerce_row_decimal(cls, value: Any) -> Decimal | None:
+        if value is None or value == "" or isinstance(value, bool):
+            return None
+        if isinstance(value, Decimal):
+            return value if value.is_finite() else None
+        if isinstance(value, (int, float)):
+            d = Decimal(str(value))
+            return d if d.is_finite() else None
+        if isinstance(value, str):
+            cleaned = re.sub(r"[^\d,.\-+]", "", value.strip()).replace(",", "")
+            if not cleaned or cleaned in ("+", "-", "."):
+                return None
+            try:
+                d = Decimal(cleaned)
+                return d if d.is_finite() else None
+            except InvalidOperation:
+                return None
+        return None
+
+    @field_validator("amount")
+    @classmethod
+    def _validate_positive_amount(cls, value: Decimal) -> Decimal:
+        if not value.is_finite() or value <= Decimal("0"):
+            raise ValueError("amount must be positive")
+        return value.quantize(Decimal("0.0001"))
+
+    @field_validator("running_balance")
+    @classmethod
+    def _quantize_opt_balance(cls, value: Decimal | None) -> Decimal | None:
+        if value is None or not value.is_finite():
+            return None
+        return value.quantize(Decimal("0.0001"))
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def _norm_row_currency(cls, value: Any) -> str:
+        return ExtractedTransactionItem._normalize_currency(value)
+
+    @field_validator("occurred_at", mode="after")
+    @classmethod
+    def _tz_aware_row_dt(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+
+    @field_validator("merchant", mode="before")
+    @classmethod
+    def _clean_row_merchant(cls, value: Any) -> str:
+        cleaned = re.sub(r"\s+", " ", str(value or "")).strip()
+        if not cleaned:
+            raise ValueError("merchant must be non-empty")
+        return cleaned[:255]
+
+
+class ExtractedStatementPageBatch(BaseModel):
+    """Structured output for a 1–2 page PDF statement chunk with optional balance anchors."""
+
+    items: list[ExtractedStatementRow] = Field(default_factory=list)
+    page_opening_balance: Decimal | None = None
+    page_ending_balance: Decimal | None = None
+    statement_total_due: Decimal | None = None
+    is_financial_document: bool = True
+    extraction_notes: str | None = None
+
+    @field_validator(
+        "page_opening_balance", "page_ending_balance", "statement_total_due", mode="before"
+    )
+    @classmethod
+    def _coerce_opt_bal(cls, value: Any) -> Decimal | None:
+        if value is None or value == "" or isinstance(value, bool):
+            return None
+        if isinstance(value, Decimal):
+            return value.quantize(Decimal("0.0001")) if value.is_finite() else None
+        if isinstance(value, (int, float)):
+            d = Decimal(str(value))
+            return d.quantize(Decimal("0.0001")) if d.is_finite() else None
+        if isinstance(value, str):
+            cleaned = re.sub(r"[^\d,.\-+]", "", value.strip()).replace(",", "")
+            if not cleaned or cleaned in ("+", "-", "."):
+                return None
+            try:
+                d = Decimal(cleaned)
+                return d.quantize(Decimal("0.0001")) if d.is_finite() else None
+            except InvalidOperation:
+                return None
+        return None
+
+
+class DocumentExtractionResult(BaseModel):
+    """Canonical Document IR returned by `IntakeRouter` across CSV/XLSX/PDF/Paste/Receipt."""
+
+    batch: ExtractedTransactionBatch
+    reconciliation: ReconciliationReport = Field(default_factory=ReconciliationReport)
+    privacy_mode: PrivacyMode = "local_scrubbed_only"
+    page_provenance: list[dict[str, Any]] = Field(default_factory=list)
+    total_cost_usd: Decimal = Field(default=Decimal("0.000000"))
+    extraction_tier: Literal["template", "llm"] = "template"
+    skipped_points_rows: int = 0
+    requires_password: bool = False
+    password_error: bool = False
+    latency_breakdown_ms: dict[str, int] = Field(default_factory=dict)
+
+
 class CsvSchemaSpec(BaseModel):
     """Declarative column-mapping spec resolved once per tabular statement file."""
 

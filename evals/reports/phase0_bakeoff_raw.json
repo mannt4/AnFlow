@@ -1,0 +1,481 @@
+{
+  "baseline_regex": {
+    "trials": 1,
+    "tier0_hits": 95,
+    "llm_sent": 0,
+    "llm_calls_per_trial": 0,
+    "seen_f1_mean": 95.24,
+    "unseen_f1_mean": 72.29,
+    "overall_f1_mean": 80.0,
+    "seen_role_acc_mean": 94.29,
+    "unseen_role_acc_mean": 60.0,
+    "wall_ms_p50": 11,
+    "wall_ms_max": 11,
+    "avg_prompt_tokens": 0,
+    "avg_completion_tokens": 0,
+    "avg_cost_usd": "0.000000",
+    "cost_per_100_rows_usd": "0.000000",
+    "cost_per_1000_rows_usd": "0.000000",
+    "jitter": {
+      "role_jitter_pct": 0.0,
+      "true_expense_jitter_pct": 0.0,
+      "unstable_cases": []
+    },
+    "regions_trial1": {
+      "JP_seen": {
+        "n": 24,
+        "f1": 96.55,
+        "role_acc": 95.83,
+        "fp": 1,
+        "fn": 0
+      },
+      "VN_seen": {
+        "n": 11,
+        "f1": 92.31,
+        "role_acc": 90.91,
+        "fp": 1,
+        "fn": 0
+      },
+      "JP_unseen": {
+        "n": 30,
+        "f1": 76.6,
+        "role_acc": 63.33,
+        "fp": 11,
+        "fn": 0
+      },
+      "VN_unseen": {
+        "n": 20,
+        "f1": 69.57,
+        "role_acc": 65.0,
+        "fp": 7,
+        "fn": 0
+      },
+      "GLOBAL_unseen": {
+        "n": 10,
+        "f1": 61.54,
+        "role_acc": 40.0,
+        "fp": 5,
+        "fn": 0
+      }
+    },
+    "errors_trial1": [
+      {
+        "id": "seen_24",
+        "split": "seen",
+        "region": "JP",
+        "merchant": "振込IB1 ワイズ・ペイメンツ",
+        "expected": "ewallet_topup (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "seen_28",
+        "split": "seen",
+        "region": "VN",
+        "merchant": "THANH TOAN THE TIN DUNG VCB VISA",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_jp_01",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "口座振替 アプラス",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_jp_02",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "口座振替 ニコス",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_jp_03",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "口座振替 セディナ",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_jp_04",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "口座振替 トヨタファイナンス",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_jp_05",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "口座振替 ポケットカード",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_jp_06",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "口座振替 ユーシーカード",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_jp_07",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "口座振替 ウェルスナビ",
+        "expected": "investment_savings (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_jp_08",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "口座振替 マネックス",
+        "expected": "investment_savings (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_jp_09",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "振替 SBIハイブリッド預金",
+        "expected": "investment_savings (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_jp_10",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "外貨普通預金振替 USD",
+        "expected": "investment_savings (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_jp_12",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "振替 目的別口座 旅行貯金",
+        "expected": "investment_savings (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_vn_01",
+        "split": "unseen",
+        "region": "VN",
+        "merchant": "THANH TOAN DU NO THE TIN DUNG VIB",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_vn_02",
+        "split": "unseen",
+        "region": "VN",
+        "merchant": "TRICH NO TU DONG DU NO THE HSBC",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_vn_03",
+        "split": "unseen",
+        "region": "VN",
+        "merchant": "THANH TOAN SAO KE THE SHINHAN BANK",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_vn_04",
+        "split": "unseen",
+        "region": "VN",
+        "merchant": "TRA NO THE TIN DUNG UOB VIETNAM",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_vn_05",
+        "split": "unseen",
+        "region": "VN",
+        "merchant": "CHUYEN VAO GOAL SAVE QUY KHAN CAP",
+        "expected": "investment_savings (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_vn_07",
+        "split": "unseen",
+        "region": "VN",
+        "merchant": "MUA CHUNG CHI QUY FMARKET",
+        "expected": "investment_savings (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_vn_09",
+        "split": "unseen",
+        "region": "VN",
+        "merchant": "CHUYEN KHOAN NOI BO GIUA CAC TK CUNG CHU",
+        "expected": "internal_transfer (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_gl_01",
+        "split": "unseen",
+        "region": "GLOBAL",
+        "merchant": "CHASE CREDIT CRD AUTOPAY",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_gl_02",
+        "split": "unseen",
+        "region": "GLOBAL",
+        "merchant": "AMEX EPAYMENT ACH PMT",
+        "expected": "card_repayment (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_gl_03",
+        "split": "unseen",
+        "region": "GLOBAL",
+        "merchant": "INTERACTIVE BROKERS LLC DEPOSIT",
+        "expected": "investment_savings (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_gl_04",
+        "split": "unseen",
+        "region": "GLOBAL",
+        "merchant": "Moved to EUR Savings Jar",
+        "expected": "investment_savings (true_exp=False)",
+        "got": "true_expense (true_exp=True, src=tier0, conf=0.55)",
+        "reason": "baseline_fallback_expense"
+      },
+      {
+        "id": "unseen_gl_09",
+        "split": "unseen",
+        "region": "GLOBAL",
+        "merchant": "PAYPAL REFUND MERCHANDISE",
+        "expected": "refund (true_exp=False)",
+        "got": "income (true_exp=False, src=tier0, conf=0.70)",
+        "reason": "baseline_default_income"
+      },
+      {
+        "id": "unseen_gl_10",
+        "split": "unseen",
+        "region": "GLOBAL",
+        "merchant": "Top-Up Wise JPY Balance",
+        "expected": "ewallet_topup (true_exp=False)",
+        "got": "remittance (true_exp=True, src=tier0, conf=0.89)",
+        "reason": "remittance_provider_outflow:Wise"
+      }
+    ]
+  },
+  "hybrid": {
+    "trials": 3,
+    "tier0_hits": 55,
+    "llm_sent": 40,
+    "llm_calls_per_trial": 2,
+    "seen_f1_mean": 100.0,
+    "unseen_f1_mean": 99.45,
+    "overall_f1_mean": 99.67,
+    "seen_role_acc_mean": 100.0,
+    "unseen_role_acc_mean": 98.33,
+    "wall_ms_p50": 3622,
+    "wall_ms_max": 5691,
+    "avg_prompt_tokens": 6060,
+    "avg_completion_tokens": 2959,
+    "avg_cost_usd": "0.009217",
+    "cost_per_100_rows_usd": "0.009702",
+    "cost_per_1000_rows_usd": "0.097021",
+    "jitter": {
+      "role_jitter_pct": 2.11,
+      "true_expense_jitter_pct": 1.05,
+      "role_flip_count": 2,
+      "te_flip_count": 1,
+      "unstable_cases": [
+        {
+          "id": "unseen_jp_01",
+          "merchant": "口座振替 アプラス",
+          "roles": [
+            "card_repayment",
+            "true_expense",
+            "card_repayment"
+          ]
+        },
+        {
+          "id": "unseen_jp_09",
+          "merchant": "振替 SBIハイブリッド預金",
+          "roles": [
+            "investment_savings",
+            "internal_transfer",
+            "internal_transfer"
+          ]
+        }
+      ]
+    },
+    "regions_trial1": {
+      "JP_seen": {
+        "n": 24,
+        "f1": 100.0,
+        "role_acc": 100.0,
+        "fp": 0,
+        "fn": 0
+      },
+      "VN_seen": {
+        "n": 11,
+        "f1": 100.0,
+        "role_acc": 100.0,
+        "fp": 0,
+        "fn": 0
+      },
+      "JP_unseen": {
+        "n": 30,
+        "f1": 100.0,
+        "role_acc": 100.0,
+        "fp": 0,
+        "fn": 0
+      },
+      "VN_unseen": {
+        "n": 20,
+        "f1": 100.0,
+        "role_acc": 100.0,
+        "fp": 0,
+        "fn": 0
+      },
+      "GLOBAL_unseen": {
+        "n": 10,
+        "f1": 100.0,
+        "role_acc": 100.0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "errors_trial1": []
+  },
+  "llm_first": {
+    "trials": 3,
+    "tier0_hits": 0,
+    "llm_sent": 95,
+    "llm_calls_per_trial": 5,
+    "seen_f1_mean": 99.19,
+    "unseen_f1_mean": 99.44,
+    "overall_f1_mean": 99.33,
+    "seen_role_acc_mean": 97.14,
+    "unseen_role_acc_mean": 99.44,
+    "wall_ms_p50": 7393,
+    "wall_ms_max": 10340,
+    "avg_prompt_tokens": 14621,
+    "avg_completion_tokens": 6875,
+    "avg_cost_usd": "0.019626",
+    "cost_per_100_rows_usd": "0.020659",
+    "cost_per_1000_rows_usd": "0.206593",
+    "jitter": {
+      "role_jitter_pct": 2.11,
+      "true_expense_jitter_pct": 2.11,
+      "role_flip_count": 2,
+      "te_flip_count": 2,
+      "unstable_cases": [
+        {
+          "id": "seen_24",
+          "merchant": "振込IB1 ワイズ・ペイメンツ",
+          "roles": [
+            "investment_savings",
+            "investment_savings",
+            "true_expense"
+          ]
+        },
+        {
+          "id": "unseen_jp_28",
+          "merchant": "Apple Pay Suica チャージ",
+          "roles": [
+            "ewallet_topup",
+            "true_expense",
+            "true_expense"
+          ]
+        }
+      ]
+    },
+    "regions_trial1": {
+      "JP_seen": {
+        "n": 24,
+        "f1": 100.0,
+        "role_acc": 95.83,
+        "fp": 0,
+        "fn": 0
+      },
+      "VN_seen": {
+        "n": 11,
+        "f1": 100.0,
+        "role_acc": 100.0,
+        "fp": 0,
+        "fn": 0
+      },
+      "JP_unseen": {
+        "n": 30,
+        "f1": 97.14,
+        "role_acc": 96.67,
+        "fp": 0,
+        "fn": 1
+      },
+      "VN_unseen": {
+        "n": 20,
+        "f1": 100.0,
+        "role_acc": 100.0,
+        "fp": 0,
+        "fn": 0
+      },
+      "GLOBAL_unseen": {
+        "n": 10,
+        "f1": 100.0,
+        "role_acc": 100.0,
+        "fp": 0,
+        "fn": 0
+      }
+    },
+    "errors_trial1": [
+      {
+        "id": "seen_24",
+        "split": "seen",
+        "region": "JP",
+        "merchant": "振込IB1 ワイズ・ペイメンツ",
+        "expected": "ewallet_topup (true_exp=False)",
+        "got": "investment_savings (true_exp=False, src=llm, conf=0.95)",
+        "reason": "Transfer to Wise multi-currency account/remittance provider."
+      },
+      {
+        "id": "unseen_jp_28",
+        "split": "unseen",
+        "region": "JP",
+        "merchant": "Apple Pay Suica チャージ",
+        "expected": "true_expense (true_exp=True)",
+        "got": "ewallet_topup (true_exp=False, src=llm, conf=0.95)",
+        "reason": "Suica top-up to untracked IC card is treated as transit expense/top-up rule."
+      }
+    ]
+  }
+}

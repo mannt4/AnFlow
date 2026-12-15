@@ -190,18 +190,26 @@ def _rule_matches(
     haystacks = [
         merchant_raw.lower(),
         unicodedata.normalize("NFKC", merchant_raw).lower(),
+        re.sub(r"\s+", " ", unicodedata.normalize("NFKC", merchant_raw)).strip().lower(),
     ]
     if merchant_normalized:
         haystacks.append(merchant_normalized.lower())
         haystacks.append(unicodedata.normalize("NFKC", merchant_normalized).lower())
+        haystacks.append(
+            re.sub(r"\s+", " ", unicodedata.normalize("NFKC", merchant_normalized)).strip().lower()
+        )
 
     if "merchant_exact" in condition:
-        target = str(condition["merchant_exact"]).strip().lower()
+        target = re.sub(
+            r"\s+", " ", unicodedata.normalize("NFKC", str(condition["merchant_exact"]))
+        ).strip().lower()
         if not any(h.strip() == target for h in haystacks):
             return False
 
     if "merchant_contains" in condition:
-        needle = str(condition["merchant_contains"]).strip().lower()
+        needle = re.sub(
+            r"\s+", " ", unicodedata.normalize("NFKC", str(condition["merchant_contains"]))
+        ).strip().lower()
         if not needle or not any(needle in h for h in haystacks):
             return False
 

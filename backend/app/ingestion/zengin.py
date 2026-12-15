@@ -55,14 +55,22 @@ _LEADING_6DIGIT_CODE_RE = re.compile(r"^\s*(?P<code>\d{6})\s*(?P<rest>[^\d\s].*)
 # Also handle space-separated 6 digits before collapsing (e.g., `2 8 0 0 3 6` or `7 6 1 3 7 0`)
 _SPACED_6DIGIT_RE = re.compile(r"(?<!\d)(\d)\s+(\d)\s+(\d)\s+(\d)\s+(\d)\s+(\d)(?!\d)")
 
+# Hyphen/minus/dash variants used by Japanese bank Zengin PDFs/feeds in place of Katakana
+# prolonged vowel mark `ー` (U+30FC), including Unicode MINUS SIGN `−` (U+2212) extracted by
+# MUFG PDFs (e.g. `デイコミユニケ−シヨンス`, `ラクテンカ−ドサ−ビ`, `ＰＡＹＰＡＹカ−ド`).
+# Excludes moraic nasal `ン` (U+30F3) and small `ッ` (U+30C3) so `セブン-イレブン` stays intact.
+_KANA_PROLONGED_HYPHEN_RE = re.compile(
+    r"(?<=[\u30A1-\u30C2\u30C4-\u30F2\u30F4-\u30FA])[-‐‑‒–—―−─━－ｰ]+"
+)
+
 # Zengin uppercase-only Katakana -> standard Katakana phonetic rules (general Japanese orthography)
 _ZENGIN_KANA_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("シヨウケン", "ショウケン"),
+    ("デイコミユニケーシヨンス", "ディコミュニケーションズ"),
+    ("デイコミユニケーシヨンズ", "ディコミュニケーションズ"),
     ("コミユニケーシヨンス", "コミュニケーションズ"),
     ("コミユニケーシヨンズ", "コミュニケーションズ"),
     ("コミユニケーシヨン", "コミュニケーション"),
-    ("デイコミユニケーシヨンス", "ディコミュニケーションズ"),
-    ("デイコミユニケーシヨンズ", "ディコミュニケーションズ"),
     ("カードサービ", "カードサービス"),
     ("チヤージ", "チャージ"),
     ("キユウヨ", "キュウヨ"),
@@ -139,8 +147,9 @@ class ZenginParseResult:
 
 
 def normalize_zengin_kana(text: str) -> str:
-    """Convert Zengin uppercase-only Katakana to standard Japanese Katakana."""
+    """Convert Zengin uppercase-only Katakana (and hyphen prolonged vowels) to standard Katakana."""
     out = unicodedata.normalize("NFKC", text or "")
+    out = _KANA_PROLONGED_HYPHEN_RE.sub("ー", out)
     for src, dst in _ZENGIN_KANA_REPLACEMENTS:
         if src in out:
             out = out.replace(src, dst)

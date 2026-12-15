@@ -1,0 +1,114 @@
+{
+  "dataset_id": "adversarial_verifier_cases_v1",
+  "description": "Deterministic Python Decimal StatementVerifier adversarial test cases covering Mode A (running balance chain + same-day net solver), Mode B (period total), and Silent Corruption detection (0% escape rate).",
+  "cases": [
+    {
+      "id": "ver_01_clean_ascending",
+      "mode": "running_balance_chain",
+      "expected_gate": "green",
+      "expected_suspect_pages": [],
+      "rows": [
+        {"page": 1, "date": "2026-11-01", "tx_type": "expense", "amount": "1200", "running_balance": "98800"},
+        {"page": 1, "date": "2026-11-02", "tx_type": "income", "amount": "50000", "running_balance": "148800"},
+        {"page": 2, "date": "2026-11-03", "tx_type": "expense", "amount": "3500", "running_balance": "145300"},
+        {"page": 2, "date": "2026-11-04", "tx_type": "expense", "amount": "15300", "running_balance": "130000"}
+      ]
+    },
+    {
+      "id": "ver_02_clean_descending_mufg_style",
+      "mode": "running_balance_chain",
+      "expected_gate": "green",
+      "expected_suspect_pages": [],
+      "rows": [
+        {"page": 1, "date": "2026-11-10", "tx_type": "expense", "amount": "4500", "running_balance": "205500"},
+        {"page": 1, "date": "2026-11-08", "tx_type": "expense", "amount": "10000", "running_balance": "210000"},
+        {"page": 2, "date": "2026-11-05", "tx_type": "income", "amount": "120000", "running_balance": "220000"},
+        {"page": 2, "date": "2026-11-01", "tx_type": "expense", "amount": "2000", "running_balance": "100000"}
+      ]
+    },
+    {
+      "id": "ver_03_same_day_scrambled_order_must_be_green",
+      "mode": "running_balance_chain",
+      "expected_gate": "green",
+      "expected_suspect_pages": [],
+      "note": "3 transactions on 2026-11-05 have intra-day bank order scrambled, but day net (-1000 - 2500 + 5000 = +1500) reconciles 100,000 -> 101,500!",
+      "rows": [
+        {"page": 1, "date": "2026-11-01", "tx_type": "expense", "amount": "5000", "running_balance": "100000"},
+        {"page": 1, "date": "2026-11-05", "tx_type": "expense", "amount": "2500", "running_balance": "99000"},
+        {"page": 1, "date": "2026-11-05", "tx_type": "income", "amount": "5000", "running_balance": "104000"},
+        {"page": 1, "date": "2026-11-05", "tx_type": "expense", "amount": "1000", "running_balance": "101500"},
+        {"page": 1, "date": "2026-11-06", "tx_type": "expense", "amount": "1500", "running_balance": "100000"}
+      ]
+    },
+    {
+      "id": "ver_04_silent_dropped_row_on_page2_must_flag",
+      "mode": "running_balance_chain",
+      "expected_gate": "amber",
+      "expected_suspect_pages": [2],
+      "note": "Page 2 dropped a -4,500 JPY transaction -> balance jumps 148,800 -> 140,800 instead of 145,300 -> MUST NOT be GREEN!",
+      "rows": [
+        {"page": 1, "date": "2026-11-01", "tx_type": "expense", "amount": "1200", "running_balance": "98800"},
+        {"page": 1, "date": "2026-11-02", "tx_type": "income", "amount": "50000", "running_balance": "148800"},
+        {"page": 1, "date": "2026-11-03", "tx_type": "expense", "amount": "1000", "running_balance": "147800"},
+        {"page": 1, "date": "2026-11-04", "tx_type": "expense", "amount": "2000", "running_balance": "145800"},
+        {"page": 1, "date": "2026-11-05", "tx_type": "expense", "amount": "500", "running_balance": "145300"},
+        {"page": 1, "date": "2026-11-06", "tx_type": "expense", "amount": "300", "running_balance": "145000"},
+        {"page": 2, "date": "2026-11-07", "tx_type": "expense", "amount": "3500", "running_balance": "137000"},
+        {"page": 2, "date": "2026-11-08", "tx_type": "expense", "amount": "7000", "running_balance": "130000"}
+      ]
+    },
+    {
+      "id": "ver_05_flipped_debit_credit_column_must_flag",
+      "mode": "running_balance_chain",
+      "expected_gate": "amber",
+      "expected_suspect_pages": [1],
+      "note": "Row 3 parsed as income +5,000 instead of expense -5,000 -> delta 10,000 JPY",
+      "rows": [
+        {"page": 1, "date": "2026-11-01", "tx_type": "expense", "amount": "1000", "running_balance": "99000"},
+        {"page": 1, "date": "2026-11-02", "tx_type": "expense", "amount": "2000", "running_balance": "97000"},
+        {"page": 1, "date": "2026-11-03", "tx_type": "income", "amount": "5000", "running_balance": "92000"},
+        {"page": 1, "date": "2026-11-04", "tx_type": "expense", "amount": "1000", "running_balance": "91000"},
+        {"page": 1, "date": "2026-11-05", "tx_type": "expense", "amount": "1000", "running_balance": "90000"},
+        {"page": 1, "date": "2026-11-06", "tx_type": "expense", "amount": "1000", "running_balance": "89000"},
+        {"page": 1, "date": "2026-11-07", "tx_type": "expense", "amount": "1000", "running_balance": "88000"},
+        {"page": 1, "date": "2026-11-08", "tx_type": "expense", "amount": "1000", "running_balance": "87000"}
+      ]
+    },
+    {
+      "id": "ver_06_severe_corruption_50pct_broken_must_be_red",
+      "mode": "running_balance_chain",
+      "expected_gate": "red",
+      "expected_suspect_pages": [1],
+      "rows": [
+        {"page": 1, "date": "2026-11-01", "tx_type": "expense", "amount": "1000", "running_balance": "99000"},
+        {"page": 1, "date": "2026-11-02", "tx_type": "expense", "amount": "2000", "running_balance": "81000"},
+        {"page": 1, "date": "2026-11-03", "tx_type": "expense", "amount": "3000", "running_balance": "50000"},
+        {"page": 1, "date": "2026-11-04", "tx_type": "expense", "amount": "4000", "running_balance": "46000"}
+      ]
+    },
+    {
+      "id": "ver_07_credit_card_period_total_match",
+      "mode": "period_total",
+      "statement_total_due": "12450",
+      "expected_gate": "green",
+      "expected_suspect_pages": [],
+      "rows": [
+        {"page": 1, "date": "2026-11-01", "tx_type": "expense", "amount": "5450"},
+        {"page": 1, "date": "2026-11-05", "tx_type": "expense", "amount": "8000"},
+        {"page": 1, "date": "2026-11-10", "tx_type": "refund", "amount": "1000"}
+      ]
+    },
+    {
+      "id": "ver_08_credit_card_period_total_mismatch",
+      "mode": "period_total",
+      "statement_total_due": "15950",
+      "expected_gate": "amber",
+      "expected_suspect_pages": [1],
+      "rows": [
+        {"page": 1, "date": "2026-11-01", "tx_type": "expense", "amount": "5450"},
+        {"page": 1, "date": "2026-11-05", "tx_type": "expense", "amount": "8000"},
+        {"page": 1, "date": "2026-11-10", "tx_type": "refund", "amount": "1000"}
+      ]
+    }
+  ]
+}

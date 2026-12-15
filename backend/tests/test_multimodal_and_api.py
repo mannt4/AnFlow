@@ -88,15 +88,29 @@ async def test_multimodal_blocks_batch_screenshot_and_multi_file_uploads(
     assert resp_multi.status_code == 422
 
 
+def _load_statement_fixture_bytes(filename: str) -> bytes:
+    from pathlib import Path
+
+    stmt_dir = (
+        Path(__file__).resolve().parents[2]
+        / "evals"
+        / "datasets"
+        / "real_anonymized"
+        / "statements"
+    )
+    return (stmt_dir / filename).read_bytes()
+
+
 @pytest.mark.asyncio
-async def test_statement_rejects_excel_xlsx_and_xls_with_422(
+async def test_statement_supports_valid_excel_and_rejects_corrupted_excel_with_422(
     api_client: AsyncClient,
     two_test_users: tuple[User, User],
 ) -> None:
-    """Excel (.xlsx / .xls) uploads MUST return HTTP 422 guiding user to save as CSV or PDF."""
+    """Valid `.xlsx`/HTML-`.xls` statements import cleanly; corrupted Excel payloads return 422."""
     user_a, _ = two_test_users
 
-    r_xlsx = await api_client.post(
+    # Corrupted fake Excel bytes -> HTTP 422
+    r_bad = await api_client.post(
         "/api/v1/ingest/statement",
         data={"user_id": str(user_a.id)},
         files={
@@ -107,22 +121,36 @@ async def test_statement_rejects_excel_xlsx_and_xls_with_422(
             )
         },
     )
-    assert r_xlsx.status_code == 422
-    assert "csv" in r_xlsx.json()["detail"].lower()
+    assert r_bad.status_code == 422
+
+    # Valid `.xlsx` & HTML-`.xls` statements -> HTTP 200 with exact rows extracted
+    r_xlsx = await api_client.post(
+        "/api/v1/ingest/statement",
+        data={"user_id": str(user_a.id)},
+        files={
+            "file": (
+                "vn_bank_preamble_footer.xlsx",
+                _load_statement_fixture_bytes("vn_bank_preamble_footer.xlsx"),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert r_xlsx.status_code == 200, r_xlsx.text
+    assert r_xlsx.json()["transactions_created"] == 3
 
     r_xls = await api_client.post(
         "/api/v1/ingest/statement",
         data={"user_id": str(user_a.id)},
         files={
             "file": (
-                "vcb_2026.xls",
-                b"<table><tr><td>Date</td></tr></table>",
+                "vn_bank_html_export.xls",
+                _load_statement_fixture_bytes("vn_bank_html_export.xls"),
                 "application/vnd.ms-excel",
             )
         },
     )
-    assert r_xls.status_code == 422
-    assert "csv" in r_xls.json()["detail"].lower()
+    assert r_xls.status_code == 200, r_xls.text
+    assert r_xls.json()["transactions_created"] == 2
 
 
 @pytest.mark.asyncio

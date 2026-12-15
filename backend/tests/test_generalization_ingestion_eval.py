@@ -52,13 +52,13 @@ from app.intelligence.brand_lexicon import lookup_brand_lexicon
 from app.intelligence.onboarding_profiler import (
     MAX_STAGED_TRANSACTIONS,
     DetectedAccountProfile,
-    OnboardingProfiler,
     ParsedBioHints,
     UploadedInput,
     _infer_currency_and_timezone,
     _infer_income_from_history,
     _infer_obligations,
     _matches_existing_tabular_item,
+    analyze_uploaded_statements,
 )
 from app.intelligence.resolution import resolve_single_leg_semantics
 from app.ledger.fx_service import DEFAULT_USD_FALLBACK_RATES, FxService
@@ -228,26 +228,40 @@ async def test_e1_tabular_privacy_formats_currency_lock_points_and_fx_guard(
     assert interest_it.metadata.get("income_subtype") == "bank_interest"
     assert all("Tổng cộng" not in it.merchant for it in vn_res.batch.items)
 
-    # 1e. Excel `.xlsx`/`.xls` explicitly rejected by tabular engine; UTF-16 semicolon CSV works
-    xlsx_res = await parse_tabular_statement(
+    # 1e. 3-Tier Excel `.xlsx`/HTML-`.xls` supported cleanly at $0; corrupted binary still rejected;
+    # UTF-16 works
+    corrupted_xlsx_res = await parse_tabular_statement(
         file_bytes=b"PK\x03\x04dummy-xlsx",
+        filename="corrupted.xlsx",
+        mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        gateway=llm_gateway,
+        privacy_gate=gate,
+    )
+    assert corrupted_xlsx_res.batch.items == []
+    assert corrupted_xlsx_res.batch.extraction_notes == "corrupted_tabular_binary"
+
+    real_xlsx_bytes = (ANON_STATEMENTS_DIR / "vn_bank_preamble_footer.xlsx").read_bytes()
+    real_xlsx_res = await parse_tabular_statement(
+        file_bytes=real_xlsx_bytes,
         filename="vn_bank_preamble_footer.xlsx",
         mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         gateway=llm_gateway,
         privacy_gate=gate,
     )
-    assert xlsx_res.batch.items == []
-    assert xlsx_res.batch.extraction_notes == "excel_unsupported_use_csv_or_pdf"
+    assert len(real_xlsx_res.batch.items) == 3
+    assert any("Cấp nước TP.HCM" in it.merchant for it in real_xlsx_res.batch.items)
+    assert all(it.currency == "VND" for it in real_xlsx_res.batch.items)
 
-    xls_res = await parse_tabular_statement(
-        file_bytes=b"<table><tr><td>Date</td></tr></table>",
+    real_xls_bytes = (ANON_STATEMENTS_DIR / "vn_bank_html_export.xls").read_bytes()
+    real_xls_res = await parse_tabular_statement(
+        file_bytes=real_xls_bytes,
         filename="vn_bank_html_export.xls",
         mime_type="application/vnd.ms-excel",
         gateway=llm_gateway,
         privacy_gate=gate,
     )
-    assert xls_res.batch.items == []
-    assert xls_res.batch.extraction_notes == "excel_unsupported_use_csv_or_pdf"
+    assert len(real_xls_res.batch.items) == 2
+    assert any("WINMART" in it.merchant for it in real_xls_res.batch.items)
 
     utf16_semi = (
         "Date;Description;Debit;Credit\n"
@@ -879,7 +893,7 @@ async def test_e6_salary_weighted_currency_anti_false_salary_and_1500_staging(
     obligs = _infer_obligations(items=mixed_items, bio=ParsedBioHints(), observed_span_days=90)
     assert all(ob.category_slug != "investment_savings" for ob in obligs)
 
-    # 6b. OnboardingProfiler sorts `occurred_at DESC` before applying MAX_STAGED_TRANSACTIONS=1500
+    # 6b. Statement analyzer sorts `occurred_at DESC` before applying MAX_STAGED_TRANSACTIONS=1000
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["Date", "Description", "Debit", "Credit"])
@@ -889,15 +903,14 @@ async def test_e6_salary_weighted_currency_anti_false_salary_and_1500_staging(
         writer.writerow([d.isoformat(), f"7-ELEVEN STORE {i % 10}", str(500 + (i % 400)), ""])
     big_csv = buf.getvalue().encode("utf-8")
 
-    profiler = OnboardingProfiler(db=db_manager, gateway=llm_gateway, settings=test_settings)
-    prof_res = await profiler.analyze(
-        user_id=user_a.id,
+    bundle = await analyze_uploaded_statements(
         files=[UploadedInput(filename="history_1600.csv", content_type="text/csv", data=big_csv)],
+        gateway=llm_gateway,
         lang="en",
     )
-    assert prof_res.transactions_count == MAX_STAGED_TRANSACTIONS
-    # Newest sample transactions must be from the 2026 tail, NOT truncated to 2022!
-    assert prof_res.sample_transactions[0].occurred_at.year == 2026
+    assert len(bundle.staged_transactions) == MAX_STAGED_TRANSACTIONS
+    # Newest staged transactions must be from the 2026 tail, NOT truncated to 2022!
+    assert bundle.staged_transactions[0].occurred_at.year == 2026
 
 
 # ---------------------------------------------------------------------------
