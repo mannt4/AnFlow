@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import calendar
 import re
-import unicodedata
 import uuid
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -39,18 +38,12 @@ from app.db.models import (
     RecurringObligation,
     Transaction,
     User,
-    UserRule,
 )
-from app.ingestion.schemas import ExtractedTransactionItem, TxType
+from app.ingestion.schemas import ExtractedTransactionItem
 from app.ingestion.service import IngestionService
-from app.intelligence.memory import _rule_matches
-from app.intelligence.onboarding_profiler import (
-    STAGED_TTL_HOURS,
-    ClarificationQuestionKind,
-    LivingContext,
-    TransitIcMode,
-)
-from app.ledger.fx_service import FxService, fallback_cross_rate, quantize_money
+from app.intelligence.onboarding_agent import ONBOARDING_SESSION_JOB_TYPE
+from app.intelligence.onboarding_profiler import STAGED_TTL_HOURS
+from app.ledger.fx_service import FxService, quantize_money
 from app.ledger.safe_to_spend import (
     SafeToSpendCalculator,
     SafeToSpendResult,
@@ -113,7 +106,8 @@ class ClaimEmailRequest(BaseModel):
 
 
 class ImportStagedFromGuestRequest(BaseModel):
-    analysis_id: uuid.UUID
+    session_id: uuid.UUID | None = None
+    analysis_id: uuid.UUID | None = None
     guest_token: str = Field(min_length=10)
 
 
@@ -150,34 +144,18 @@ class OnboardingObligationInput(BaseModel):
     merchant_pattern: str | None = Field(default=None, max_length=255)
 
 
-class ClarificationAnswerInput(BaseModel):
-    question_id: str = Field(min_length=1, max_length=120)
-    selected_option: str = Field(min_length=1, max_length=64)
-    kind: ClarificationQuestionKind | None = None
-    merchant_pattern: str | None = Field(default=None, max_length=255)
-    account_institution: str | None = Field(default=None, max_length=120)
-    amount: Decimal | None = Field(default=None, ge=Decimal("0"))
-    currency: str | None = Field(default=None, min_length=3, max_length=3)
-    due_day: int | None = Field(default=None, ge=1, le=28)
-
-
 class OnboardingRequest(BaseModel):
     base_currency: Literal["JPY", "VND"] = "JPY"
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
-    living_context: LivingContext | None = None
-    transit_ic_mode: TransitIcMode | None = None
     cycle_start_day: int = Field(default=1, ge=1, le=28)
     monthly_income: Decimal | None = Field(default=None, ge=Decimal("0"))
-    observed_monthly_savings_base: Decimal | None = Field(default=None, ge=Decimal("0"))
     budget_mode: Literal["paycheck_cycle", "liquid_balance"] | None = None
     accounts: list[OnboardingAccountInput] = Field(default_factory=list, max_length=20)
     obligations: list[OnboardingObligationInput] = Field(default_factory=list, max_length=25)
-    clarification_answers: list[ClarificationAnswerInput] = Field(
-        default_factory=list, max_length=10
-    )
     monthly_fixed_bills: Decimal | None = Field(default=None, ge=Decimal("0"))
     monthly_savings_target: Decimal | None = Field(default=None, ge=Decimal("0"))
     claim_email: str | None = Field(default=None, max_length=320)
+    session_id: uuid.UUID | None = None
     analysis_id: uuid.UUID | None = None
     import_transactions: bool = True
     onboarding_completed: bool = True
@@ -194,25 +172,6 @@ class OnboardingResponse(BaseModel):
     created_rules_count: int = 0
     access_token: str | None = None
     expires_in: int | None = None
-
-
-def _build_rule_condition_for_clarification(merchant_pattern: str) -> dict[str, Any]:
-    """Build an NFKC-safe deterministic `UserRule` predicate for Day-1 onboarding answers."""
-    norm = unicodedata.normalize("NFKC", (merchant_pattern or "").strip())
-    low = norm.lower()
-    if any(tok in low for tok in ("dcom", "ディコミュニケーションズ", "デイコミユニケーシヨンス")):
-        return {"merchant_regex": "dcom|ディコミュニケーションズ|デイコミユニケーシヨンス"}
-    if "wise" in low or "transferwise" in low:
-        return {"merchant_regex": r"\bwise\b|transferwise"}
-    if "smiles" in low or "デジタルワレット" in norm:
-        return {"merchant_regex": r"\bsmiles\b|デジタルワレット"}
-    if "sbi remit" in low or "sbiレミット" in low:
-        return {"merchant_regex": r"sbi\s*remit|sbiレミット"}
-    if any(tok in low for tok in ("楽天証券", "ラクテンシヨウケン", "rakuten sec", "rakuten_sec")):
-        return {"merchant_regex": r"楽天証券|ラクテンシヨウケン|rakuten\s*sec"}
-    if any(tok in low for tok in ("sbi証券", "エスビーアイシヨウケン", "sbi sec", "sbi_sec")):
-        return {"merchant_regex": r"sbi証券|エスビーアイシヨウケン|sbi\s*sec"}
-    return {"merchant_contains": norm[:120]}
 
 
 ONBOARDING_BILLS_PATTERN = "ONBOARDING_FIXED_BILLS"
@@ -428,7 +387,14 @@ async def import_staged_analysis_from_guest(
     db: DatabaseManager = Depends(get_db_manager),  # noqa: B008
     ingestion_service: IngestionService = Depends(get_ingestion_service),  # noqa: B008
 ) -> ImportStagedResponse:
-    """Transfer & import a guest's server-staged `analysis_id` into an existing account cleanly."""
+    """Transfer & import a guest's server-staged onboarding session into an existing account."""
+    target_id = payload.session_id or payload.analysis_id
+    if target_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Provide session_id (or analysis_id).",
+        )
+
     guest_claims = decode_access_token(payload.guest_token, settings=settings)
     try:
         guest_uid = uuid.UUID(guest_claims.sub)
@@ -452,22 +418,22 @@ async def import_staged_analysis_from_guest(
         job = (
             await guest_session.execute(
                 select(IngestJob).where(
-                    IngestJob.id == payload.analysis_id,
-                    IngestJob.job_type == "onboarding_analysis",
+                    IngestJob.id == target_id,
+                    IngestJob.job_type.in_([ONBOARDING_SESSION_JOB_TYPE, "onboarding_analysis"]),
                 )
             )
         ).scalar_one_or_none()
         if job is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Staged onboarding analysis not found.",
+                detail="Staged onboarding session not found.",
             )
 
         if datetime.now(UTC) - job.created_at > timedelta(hours=STAGED_TTL_HOURS):
             job.payload_json = {"purged": True, "reason": "expired"}
             raise HTTPException(
                 status_code=status.HTTP_410_GONE,
-                detail="Staged onboarding analysis has expired.",
+                detail="Staged onboarding session has expired.",
             )
 
         raw_staged = list((job.payload_json or {}).get("staged_transactions") or [])
@@ -477,6 +443,7 @@ async def import_staged_analysis_from_guest(
             "transferred": True,
             "imported_count": len(staged_items),
         }
+        job.status = "done"
         job.completed_at = datetime.now(UTC)
 
     if not staged_items:
@@ -783,67 +750,44 @@ async def complete_quick_onboarding(
             )
 
     staged_items: list[ExtractedTransactionItem] = []
-    staged_autoforward_banks: list[str] = []
-    staged_clarifications: dict[str, dict[str, Any]] = {}
-    staged_living_context: str | None = None
-    staged_transit_mode: str | None = None
-    staged_observed_savings: Decimal | None = None
-    created_rules_count = 0
+    staged_ref_id = payload.session_id or payload.analysis_id
     minted_token: str | None = None
     minted_expires_in: int | None = None
     legacy_ob_id: uuid.UUID | None = None
 
-    # 2. Validate staged `analysis_id` ownership (strict RLS) & persist profile/wallets/obligations
+    # 2. Validate staged session ownership (strict RLS) & persist profile/wallets/obligations
     async with db.tenant_session(user_id) as session:
         user = (await session.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
         if user is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
-        if payload.analysis_id is not None:
+        if staged_ref_id is not None:
             staged_job = (
                 await session.execute(
                     select(IngestJob).where(
-                        IngestJob.id == payload.analysis_id,
-                        IngestJob.job_type == "onboarding_analysis",
+                        IngestJob.id == staged_ref_id,
+                        IngestJob.job_type.in_(
+                            [ONBOARDING_SESSION_JOB_TYPE, "onboarding_analysis"]
+                        ),
                     )
                 )
             ).scalar_one_or_none()
             if staged_job is None:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Staged onboarding analysis not found.",
+                    detail="Staged onboarding session not found.",
                 )
             if datetime.now(UTC) - staged_job.created_at > timedelta(hours=STAGED_TTL_HOURS):
                 staged_job.payload_json = {"purged": True, "reason": "expired"}
                 await session.flush()
                 raise HTTPException(
                     status_code=status.HTTP_410_GONE,
-                    detail="Staged onboarding analysis has expired (24h limit).",
+                    detail="Staged onboarding session has expired (24h limit).",
                 )
             job_payload = dict(staged_job.payload_json or {})
             if not job_payload.get("purged"):
                 raw_rows = list(job_payload.get("staged_transactions") or [])
                 staged_items = [ExtractedTransactionItem.model_validate(row) for row in raw_rows]
-                staged_autoforward_banks = [
-                    str(b) for b in (job_payload.get("supports_email_autoforward_banks") or [])
-                ]
-                for raw_q in job_payload.get("clarification_questions") or []:
-                    if isinstance(raw_q, dict) and raw_q.get("id"):
-                        staged_clarifications[str(raw_q["id"])] = raw_q
-                if job_payload.get("living_context") in ("jp", "jp_vn_bridge", "vn"):
-                    staged_living_context = str(job_payload["living_context"])
-                if job_payload.get("effective_transit_ic_mode") in (
-                    "topup_as_transport",
-                    "itemized",
-                ):
-                    staged_transit_mode = str(job_payload["effective_transit_ic_mode"])
-                if job_payload.get("observed_monthly_savings_base") is not None:
-                    try:
-                        staged_observed_savings = quantize_money(
-                            Decimal(str(job_payload["observed_monthly_savings_base"]))
-                        )
-                    except (InvalidOperation, ValueError):
-                        staged_observed_savings = None
 
         user.base_currency = eff_currency
         user.timezone = eff_timezone
@@ -852,17 +796,7 @@ async def complete_quick_onboarding(
         s_json["cycle_start_day"] = int(payload.cycle_start_day)
         if payload.monthly_income is not None:
             s_json["monthly_income"] = str(quantize_money(payload.monthly_income))
-        eff_living_ctx = payload.living_context or staged_living_context
-        if eff_living_ctx:
-            s_json["living_context"] = eff_living_ctx
-        eff_transit_mode = payload.transit_ic_mode or staged_transit_mode
-        if eff_transit_mode:
-            s_json["transit_ic_mode"] = eff_transit_mode
 
-        # Backwards-compatible budget_mode resolution:
-        # - Explicit budget_mode="liquid_balance" -> liquid_balance
-        # - Newly onboarded user with monthly_income > 0 -> paycheck_cycle (default)
-        # - Legacy onboarding without monthly_income -> liquid_balance
         eff_income = payload.monthly_income or Decimal("0")
         if payload.budget_mode == "liquid_balance":
             s_json["budget_mode"] = "liquid_balance"
@@ -878,15 +812,6 @@ async def complete_quick_onboarding(
         elif "monthly_savings_target" not in s_json:
             s_json["monthly_savings_target"] = "0"
 
-        eff_observed_savings = (
-            quantize_money(payload.observed_monthly_savings_base)
-            if payload.observed_monthly_savings_base is not None
-            else staged_observed_savings
-        )
-
-        if staged_autoforward_banks:
-            s_json["email_autoforward_banks"] = staged_autoforward_banks
-
         s_json["onboarding_completed"] = payload.onboarding_completed
 
         # Upgrade guest email in-place if requested
@@ -898,197 +823,6 @@ async def complete_quick_onboarding(
             minted_token, minted_expires_in = create_access_token(
                 user_id=user.id, email=user.email, mode="user", settings=settings
             )
-
-        # 2b. Process Nhịp 2 `clarification_answers`:
-        #     - Create Day-1 deterministic `$0` UserRule rows
-        #     - Apply overrides directly to staged_items BEFORE ledger ingestion
-        #     - Collect account usage_mode overrides & auto-obligations
-        answer_account_modes: dict[str, AccountUsageMode] = {}
-        auto_family_obligations: list[tuple[str, str, Decimal, str, int]] = []
-        suppressed_obligation_patterns: set[str] = set()
-
-        if payload.clarification_answers:
-            cat_by_slug = {
-                c.slug: c for c in (await session.execute(select(Category))).scalars().all()
-            }
-            existing_rules = list(
-                (
-                    await session.execute(
-                        select(UserRule).where(UserRule.user_id == user_id)
-                    )
-                )
-                .scalars()
-                .all()
-            )
-
-            def _upsert_day1_rule(
-                *,
-                condition: dict[str, Any],
-                target_slug: str,
-                target_tx_type: TxType,
-            ) -> None:
-                nonlocal created_rules_count
-                cat_obj = cat_by_slug.get(target_slug)
-                cat_id = cat_obj.id if cat_obj is not None else None
-                for ex_rule in existing_rules:
-                    if (ex_rule.match_condition_json or {}) == condition:
-                        ex_rule.target_category_id = cat_id
-                        ex_rule.target_tx_type = target_tx_type
-                        ex_rule.priority = 20
-                        return
-                new_rule = UserRule(
-                    user_id=user_id,
-                    match_condition_json=condition,
-                    target_category_id=cat_id,
-                    target_tx_type=target_tx_type,
-                    priority=20,
-                )
-                session.add(new_rule)
-                existing_rules.append(new_rule)
-                created_rules_count += 1
-
-            def _mutate_staged_by_condition(
-                *,
-                condition: dict[str, Any],
-                target_tx_type: TxType,
-                target_category_slug: str,
-                tag: str,
-            ) -> None:
-                for st_item in staged_items:
-                    if _rule_matches(
-                        condition,
-                        merchant_raw=st_item.merchant,
-                        merchant_normalized=st_item.merchant_normalized,
-                        amount=st_item.amount,
-                        currency=st_item.currency,
-                        tx_type=st_item.tx_type,
-                        source_channel="csv_pdf",
-                    ):
-                        st_item.tx_type = target_tx_type
-                        st_item.category_hint = target_category_slug
-                        st_item.category_hint_source = "deterministic_rule"
-                        st_item.metadata["clarification_override"] = tag
-                        st_item.metadata["clarification_locked"] = True
-
-            for ans in payload.clarification_answers:
-                q_meta = staged_clarifications.get(ans.question_id, {})
-                eff_kind = ans.kind or q_meta.get("kind")
-                eff_pattern = (
-                    ans.merchant_pattern
-                    or (str(q_meta["merchant_pattern"]) if q_meta.get("merchant_pattern") else None)
-                )
-                eff_display = (
-                    str(q_meta["merchant_display"])
-                    if q_meta.get("merchant_display")
-                    else (eff_pattern or "")
-                )
-                eff_inst = (
-                    ans.account_institution
-                    or (
-                        str(q_meta["account_institution"])
-                        if q_meta.get("account_institution")
-                        else None
-                    )
-                )
-                eff_amt: Decimal | None = ans.amount
-                if eff_amt is None and q_meta.get("amount") is not None:
-                    try:
-                        eff_amt = quantize_money(Decimal(str(q_meta["amount"])))
-                    except (InvalidOperation, ValueError):
-                        eff_amt = None
-                eff_ccy = (
-                    ans.currency
-                    or (str(q_meta["currency"]) if q_meta.get("currency") else None)
-                    or eff_currency
-                ).upper()
-                opt = ans.selected_option.strip().lower()
-
-                if eff_kind == "remittance_purpose" and eff_pattern:
-                    cond = _build_rule_condition_for_clarification(eff_pattern)
-                    if opt == "family_fixed":
-                        _upsert_day1_rule(
-                            condition=cond,
-                            target_slug="family_support",
-                            target_tx_type="expense",
-                        )
-                        _mutate_staged_by_condition(
-                            condition=cond,
-                            target_tx_type="expense",
-                            target_category_slug="family_support",
-                            tag="family_fixed",
-                        )
-                        if eff_amt is not None and eff_amt > Decimal("0"):
-                            auto_family_obligations.append(
-                                (
-                                    eff_display or eff_pattern,
-                                    eff_pattern.strip().upper()[:255],
-                                    eff_amt,
-                                    eff_ccy,
-                                    ans.due_day or 26,
-                                )
-                            )
-                    elif opt == "self_transfer":
-                        _upsert_day1_rule(
-                            condition=cond,
-                            target_slug="internal_transfer",
-                            target_tx_type="transfer",
-                        )
-                        _mutate_staged_by_condition(
-                            condition=cond,
-                            target_tx_type="transfer",
-                            target_category_slug="internal_transfer",
-                            tag="self_transfer",
-                        )
-                        suppressed_obligation_patterns.add(eff_pattern.strip().upper())
-                    elif opt == "one_off_expense":
-                        _mutate_staged_by_condition(
-                            condition=cond,
-                            target_tx_type="expense",
-                            target_category_slug="other_expense",
-                            tag="one_off_expense",
-                        )
-                        suppressed_obligation_patterns.add(eff_pattern.strip().upper())
-
-                elif eff_kind == "investment_recurring" and eff_pattern:
-                    cond = _build_rule_condition_for_clarification(eff_pattern)
-                    if opt == "recurring_savings":
-                        _upsert_day1_rule(
-                            condition=cond,
-                            target_slug="investment_savings",
-                            target_tx_type="transfer",
-                        )
-                        _mutate_staged_by_condition(
-                            condition=cond,
-                            target_tx_type="transfer",
-                            target_category_slug="investment_savings",
-                            tag="recurring_savings",
-                        )
-                        if (
-                            payload.observed_monthly_savings_base is None
-                            and eff_amt is not None
-                            and eff_amt > Decimal("0")
-                        ):
-                            r = fallback_cross_rate(eff_ccy, eff_currency)
-                            if r is not None:
-                                eff_observed_savings = quantize_money(eff_amt * r)
-                    elif opt == "one_off_transfer":
-                        _mutate_staged_by_condition(
-                            condition=cond,
-                            target_tx_type="transfer",
-                            target_category_slug="internal_transfer",
-                            tag="one_off_transfer",
-                        )
-                        if payload.observed_monthly_savings_base is None:
-                            eff_observed_savings = Decimal("0.0000")
-
-                elif eff_kind == "account_usage_mode" and eff_inst:
-                    chosen_mode: AccountUsageMode = (
-                        "occasional_trip" if opt == "occasional_trip" else "daily"
-                    )
-                    answer_account_modes[eff_inst.strip().lower()] = chosen_mode
-
-        if eff_observed_savings is not None:
-            s_json["observed_monthly_savings_base"] = str(quantize_money(eff_observed_savings))
 
         # Upsert starter accounts cleanly (idempotent by case-insensitive name + currency)
         existing_accounts = (
@@ -1105,18 +839,12 @@ async def complete_quick_onboarding(
             acct_ccy = (item.currency or eff_currency).upper()
             bal = quantize_money(item.opening_balance)
             inst_clean = (item.institution or clean_name).strip()
-            resolved_mode: AccountUsageMode = item.usage_mode
-            if inst_clean.lower() in answer_account_modes:
-                resolved_mode = answer_account_modes[inst_clean.lower()]
-            elif clean_name.lower() in answer_account_modes:
-                resolved_mode = answer_account_modes[clean_name.lower()]
-
             key = (clean_name.lower(), acct_ccy)
             existing_acct = acct_index.get(key)
             if existing_acct is not None:
                 existing_acct.current_balance = bal
                 existing_acct.account_type = item.account_type
-                existing_acct.usage_mode = resolved_mode
+                existing_acct.usage_mode = item.usage_mode
                 if item.institution is not None:
                     existing_acct.institution = item.institution
             else:
@@ -1126,21 +854,11 @@ async def complete_quick_onboarding(
                     institution=inst_clean,
                     currency=acct_ccy,
                     account_type=item.account_type,
-                    usage_mode=resolved_mode,
+                    usage_mode=item.usage_mode,
                     current_balance=bal,
                 )
                 session.add(new_acct)
                 acct_index[key] = new_acct
-
-        # Apply account_usage_mode answers to any pre-existing accounts too
-        if answer_account_modes:
-            for acct_obj in acct_index.values():
-                a_inst_l = (acct_obj.institution or "").strip().lower()
-                a_name_l = acct_obj.name.strip().lower()
-                if a_inst_l in answer_account_modes:
-                    acct_obj.usage_mode = answer_account_modes[a_inst_l]
-                elif a_name_l in answer_account_modes:
-                    acct_obj.usage_mode = answer_account_modes[a_name_l]
 
         await session.flush()
         account_modes_map = dict(s_json.get("account_modes") or {})
@@ -1150,7 +868,7 @@ async def complete_quick_onboarding(
             s_json["account_modes"] = account_modes_map
         user.settings_json = s_json
 
-        # Persist individual detected/edited obligations OR legacy monthly_fixed_bills
+        # Persist individual obligations OR legacy monthly_fixed_bills
         cycle_start_day = int(s_json.get("cycle_start_day", 1) or 1)
         effective_date = datetime.now(tz).date()
         cycle_start, cycle_end = compute_cycle_bounds(effective_date, cycle_start_day)
@@ -1167,34 +885,13 @@ async def complete_quick_onboarding(
             None,
         )
 
-        # Merge any Nhịp 2 `family_fixed` confirmed obligation not already present
-        merged_obligations = list(payload.obligations)
-        for fam_name, fam_pat, fam_amt, fam_ccy, fam_due in auto_family_obligations:
-            already_in = any(
-                (ob.merchant_pattern or ob.name).strip().upper() == fam_pat
-                and (ob.currency or eff_currency).upper() == fam_ccy
-                for ob in merged_obligations
-            )
-            if not already_in:
-                merged_obligations.append(
-                    OnboardingObligationInput(
-                        name=fam_name,
-                        amount=fam_amt,
-                        currency=fam_ccy,
-                        due_day=fam_due,
-                        enabled=True,
-                        merchant_pattern=fam_pat,
-                    )
-                )
-
-        if merged_obligations:
-            # Remove legacy aggregate placeholder if user now saves individual fixed bills
+        if payload.obligations:
             if existing_legacy_ob is not None:
                 await session.delete(existing_legacy_ob)
                 existing_legacy_ob = None
 
             first_confirmed: RecurringObligation | None = None
-            for ob_in in merged_obligations:
+            for ob_in in payload.obligations:
                 clean_ob_name = ob_in.name.strip()
                 if not clean_ob_name:
                     continue
@@ -1203,7 +900,7 @@ async def complete_quick_onboarding(
                 due_dt = _resolve_due_date_in_cycle(cycle_start, cycle_end, ob_in.due_day)
                 ob_key = (pattern, ob_ccy)
                 matched_ob = existing_by_pattern.get(ob_key)
-                if not ob_in.enabled or pattern in suppressed_obligation_patterns:
+                if not ob_in.enabled:
                     if matched_ob is not None:
                         matched_ob.is_confirmed = False
                     continue
@@ -1268,7 +965,7 @@ async def complete_quick_onboarding(
     # 3. Server-Side Staged Transaction Import + Immediate Purge of Staged Blob
     imported_count = 0
     skipped_dups = 0
-    if payload.analysis_id is not None:
+    if staged_ref_id is not None:
         if payload.import_transactions and staged_items:
             ingest_res = await ingestion_service.ingest_staged_onboarding_items(
                 user_id=user_id,
@@ -1277,13 +974,14 @@ async def complete_quick_onboarding(
             imported_count = ingest_res.transactions_created
             skipped_dups = ingest_res.transactions_skipped_duplicate
 
-        # Purge staged transaction blob immediately whether imported or opted out
         async with db.tenant_session(user_id) as purge_session:
             staged_job = (
                 await purge_session.execute(
                     select(IngestJob).where(
-                        IngestJob.id == payload.analysis_id,
-                        IngestJob.job_type == "onboarding_analysis",
+                        IngestJob.id == staged_ref_id,
+                        IngestJob.job_type.in_(
+                            [ONBOARDING_SESSION_JOB_TYPE, "onboarding_analysis"]
+                        ),
                     )
                 )
             ).scalar_one_or_none()
@@ -1294,6 +992,7 @@ async def complete_quick_onboarding(
                     "imported_count": imported_count,
                     "skipped_duplicates": skipped_dups,
                 }
+                staged_job.status = "done"
                 staged_job.completed_at = datetime.now(UTC)
 
     # 4. Compute fresh Safe-to-Spend & serialize full response
@@ -1358,7 +1057,7 @@ async def complete_quick_onboarding(
             safe_to_spend=sts,
             imported_transactions_count=imported_count,
             skipped_duplicates_count=skipped_dups,
-            created_rules_count=created_rules_count,
+            created_rules_count=0,
             access_token=minted_token,
             expires_in=minted_expires_in,
         )
